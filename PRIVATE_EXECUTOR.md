@@ -94,3 +94,21 @@ record its resulting exact commit in Hawk before authorized product execution.
 These script pins include Build Spec v2 `appConfiguration` validation and Android
 startup without HOME. Older script pins do not execute that resolved contract.
 No real product workflow is dispatched as part of fixture acceptance.
+
+## Bundled Home seed pin rotation
+
+Build Spec v2 accepts both the historical three-key `appConfiguration.shell`
+and the four-key shell with `home`. Prepare and compile must both use a Buildbox
+revision that accepts the four-key shell before Hawk starts emitting it.
+
+1. Merge the Buildbox code PR and record its merged commit SHA as
+   `<NEW_BUILDBOX_SHA>`.
+2. In a follow-up Buildbox PR, set the `ref`, reusable workflow `uses`, and
+   `tools_sha` pins in `.github/workflows/build.yml` to
+   `<NEW_BUILDBOX_SHA>`.
+3. Apply the same pins to the operator's private caller `build.yml` and record
+   the resulting private caller commit SHA as `<PRIVATE_CALLER_SHA>`.
+4. Update Hawk's `HAWK_BUILDBOX_*` settings and
+   `HAWK_BUILDBOX_OIDC_TRUST_JSON` with `<PRIVATE_CALLER_SHA>` as the approved
+   caller commit and `<NEW_BUILDBOX_SHA>` as the reusable workflow pin before
+   deploying Hawk changes that emit `appConfiguration.shell.home`.

@@ -2,13 +2,25 @@ import 'dart:io';
 import 'package:archive/archive.dart';
 import 'package:buildbox_tools/src/core.dart';
 import 'package:buildbox_tools/src/spec.dart';
+import 'fixtures.dart';
 
 void main(List<String> args) {
   switch (args.first) {
+    case 'historical-digest':
+      final fixture = readJson(args[1]);
+      stdout.writeln(specDigest(fixture['input'] as Json));
     case 'rehash':
       final spec = readJson(args[1]);
       spec['specHash'] = specDigest(spec['config'] as Json);
       writeJson(args[1], spec);
+    case 'shell-spec':
+      final spec = readJson(args[1]), config = spec['config'] as Json;
+      config['appConfiguration'] = appConfigurationWithShell(
+        config,
+        withHome: args[3] == 'unified',
+      );
+      spec['specHash'] = specDigest(config);
+      writeJson(args[2], spec);
     case 'zip':
       final path = args[1], payload = args[2], kind = args[3];
       final archive = Archive()

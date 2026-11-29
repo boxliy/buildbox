@@ -5,6 +5,19 @@ import 'package:buildbox_tools/src/core.dart';
 import 'package:buildbox_tools/src/spec.dart';
 import 'fixtures.dart';
 
+Json _shellSpec({bool withHome = true}) {
+  final spec = nativeSpec();
+  spec['appConfiguration'] = appConfigurationWithShell(
+    spec,
+    withHome: withHome,
+  );
+  return spec;
+}
+
+Json _shell(Json spec) => spec['appConfiguration']['shell'] as Json;
+Json _home(Json spec) => _shell(spec)['home'] as Json;
+Json _firstHomeItem(Json spec) => _home(spec)['items'][0] as Json;
+
 void main() {
   test(
     'revision manifest preserves emitted zero appearance revision and rejects malformed shape',
@@ -68,12 +81,178 @@ void main() {
     'native identity matches Hawk fixed digest and excludes attempt prefix',
     () {
       final fixture = readJson('tests/fixtures/build_spec_v2_identity.json');
-      expect(specDigest(fixture['input'] as Json), fixture['sha256']);
-      final changed = clone(fixture['input'] as Json)
-        ..['artifactPrefix'] = 'new/attempt/';
-      expect(specDigest(changed), fixture['sha256']);
+      const pinned =
+          'sha256:f8470aa9f9f3ac4476ffa3ea41fd781c696149b74dd85741ec35df3e850838f1';
+      final config = fixture['input'] as Json;
+      expect(fixture['sha256'], pinned);
+      expect(
+        canonical({...config}..remove('artifactPrefix')),
+        fixture['canonicalJson'],
+      );
+      expect(specDigest(config), pinned);
+      final changed = clone(config)..['artifactPrefix'] = 'new/attempt/';
+      expect(specDigest(changed), pinned);
       changed['assembly']['revision']++;
-      expect(specDigest(changed), isNot(fixture['sha256']));
+      expect(specDigest(changed), isNot(pinned));
+    },
+  );
+  test('historical native payload validates with a legacy shell', () {
+    final fixture = readJson('tests/fixtures/build_spec_v2_identity.json');
+    // The digest vector contains placeholder brand bytes and SHA.
+    final legacy = clone(fixture['input'] as Json)..remove('brandResources');
+    legacy['appConfiguration'] = appConfigurationWithShell(legacy);
+    expect(validateSpec(legacy), legacy);
+  });
+  test('legacy and unified shell shapes both validate', () {
+    final legacy = _shellSpec(withHome: false);
+    final unified = _shellSpec();
+    final original = clone(unified);
+    expect(validateSpec(legacy), legacy);
+    expect(validateSpec(unified), original);
+    expect(specDigest(unified), isNot(specDigest(legacy)));
+    _home(unified)['configured'] = false;
+    _firstHomeItem(unified)['label'] = '';
+    validateSpec(unified);
+    _home(unified)['items'] = [];
+    validateSpec(unified);
+    _home(unified)['configured'] = true;
+    validateSpec(unified);
+  });
+  test('every Home field influences the digest within the same spec', () {
+    final spec = _shellSpec();
+    final digest = specDigest(validateSpec(spec));
+    for (final mutation in <void Function(Json)>[
+      (s) => _home(s)['configured'] = false,
+      (s) => _home(s)['revision'] = 1,
+      (s) => _home(s)['items'].removeLast(),
+      (s) => _firstHomeItem(s)['id'] = '2',
+      (s) => _firstHomeItem(s)['entryKey'] = 'SCAN_DOCUMENT',
+      (s) => _firstHomeItem(s)['featureKey'] = 'SETTINGS',
+      (s) => _firstHomeItem(s)['modeTag'] = 'photo',
+      (s) => _firstHomeItem(s)['tier'] = 'secondary',
+      (s) => _firstHomeItem(s)['sortOrder'] = 0,
+      (s) => _firstHomeItem(s)['label'] = '',
+    ]) {
+      final changed = clone(spec);
+      mutation(changed);
+      expect(specDigest(validateSpec(changed)), isNot(digest));
+    }
+    final reordered = clone(spec)..['artifactPrefix'] = 'new/attempt/';
+    _shell(reordered)['home'] = Json.fromEntries(
+      _home(reordered).entries.toList().reversed,
+    );
+    expect(specDigest(validateSpec(reordered)), digest);
+  });
+  test('shell rejects missing or extra keys in either shape', () {
+    final legacy = _shellSpec(withHome: false);
+    _shell(legacy)
+      ..remove('startupFeature')
+      ..['other'] = 'HOME';
+    final unified = _shellSpec();
+    _shell(unified)['other'] = true;
+    final missing = _shellSpec();
+    _shell(missing).remove('appBar');
+    for (final invalid in [legacy, unified, missing]) {
+      expect(() => validateSpec(invalid), throwsFormatException);
+    }
+  });
+  test('Home rejects invalid object shape and values', () {
+    for (final mutation in <void Function(Json)>[
+      (s) => _shell(s)['home'] = null,
+      (s) => _shell(s)['home'] = [],
+      (s) => _home(s)['unexpected'] = true,
+      (s) => _home(s).remove('configured'),
+      (s) => _home(s).remove('revision'),
+      (s) => _home(s).remove('items'),
+      (s) => _home(s)['configured'] = 'true',
+      (s) => _home(s)['revision'] = 1.0,
+      (s) => _home(s)['revision'] = -1,
+      (s) => _home(s)['revision'] = double.infinity,
+      (s) => _home(s)['items'] = {},
+      (s) => _home(s)['items'] = [false],
+    ]) {
+      final invalid = _shellSpec();
+      mutation(invalid);
+      expect(() => validateSpec(invalid), throwsFormatException);
+    }
+  });
+  test('Home validates each item even when configured is false', () {
+    final invalidFields = <String, List<Object?>>{
+      'featureKey': [
+        '',
+        ' SCAN',
+        'SCAN\n',
+        'scan',
+        'É',
+        'S-CAN',
+        '1SCAN',
+        'A' * 65,
+        'MISSING',
+        false,
+      ],
+      'tier': ['tertiary', 'Primary', 1],
+      'sortOrder': [1.0, '1', double.nan],
+      for (final key in ['id', 'entryKey', 'modeTag', 'label'])
+        key: [null, 1, 'a' * 257, 'a\x00b', 'a\x85b'],
+    };
+    for (final configured in [true, false]) {
+      final spec = _shellSpec();
+      _home(spec)['configured'] = configured;
+      for (final field in invalidFields.entries) {
+        for (final value in field.value) {
+          final invalid = clone(spec);
+          _firstHomeItem(invalid)[field.key] = value;
+          expect(
+            () => validateSpec(invalid),
+            throwsFormatException,
+            reason: field.key,
+          );
+        }
+      }
+      for (final required in ['featureKey', 'tier', 'sortOrder']) {
+        final invalid = clone(spec);
+        _firstHomeItem(invalid).remove(required);
+        expect(
+          () => validateSpec(invalid),
+          throwsFormatException,
+          reason: required,
+        );
+      }
+      _firstHomeItem(spec)['unknown'] = true;
+      expect(() => validateSpec(spec), throwsFormatException);
+    }
+  });
+  test(
+    'Home rejects each shell-only key even when the feature is resolved',
+    () {
+      for (final feature in [
+        'HOME',
+        'AUTH',
+        'APP_BAR',
+        'BANNER',
+        'PRINT_PREVIEW',
+      ]) {
+        final spec = _shellSpec();
+        final app = spec['appConfiguration'] as Json;
+        if (feature != 'HOME') {
+          app['explicitEnabledFeatures'].add(feature);
+          app['resolvedFeatures'].add(feature);
+          app['appearance']['presentations'][0]['featureKeys'].add(feature);
+        }
+        validateSpec(spec);
+        _firstHomeItem(spec)['featureKey'] = feature;
+        expect(
+          () => validateSpec(spec),
+          throwsA(
+            isA<FormatException>().having(
+              (e) => e.message,
+              'message',
+              contains('reserved for the shell'),
+            ),
+          ),
+          reason: feature,
+        );
+      }
     },
   );
   test('current native spec validates without any legacy adapter', () {

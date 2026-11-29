@@ -14,7 +14,12 @@ Future<void> commands(List<String> args) async {
   switch (args.first) {
     case 'spec-identity':
       final spec = readJson(inputs.single);
-      stdout.writeln(specDigest(validateSpec(spec['config'] as Json)));
+      try {
+        stdout.writeln(specDigest(validateSpec(spec['config'] as Json)));
+      } on HomeSeedFormatException catch (error) {
+        stderr.writeln('buildbox: ${error.message}');
+        exitCode = 1;
+      }
     case 'verify-source-catalog':
       await verifySourceCatalog(inputs[0], inputs[1]);
     case 'artifact-state':
