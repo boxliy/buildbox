@@ -22,6 +22,74 @@ Json nativeSpec() {
   return config;
 }
 
+Json appConfigurationWithShell(Json config, {bool withHome = false}) {
+  final digest = hashJson({});
+  final theme = <String, dynamic>{
+    'key': 'DEFAULT',
+    'kind': 'builtinDefault',
+    'presentationKey': 'PLUME',
+    'assetNamespace': 'plume',
+    'assets': [],
+  };
+  theme['digest'] = hashJson(theme);
+  return {
+    'commonSnapshotDigest': digest,
+    'configurationRevision': 1,
+    'dependencyFeatures': ['SETTINGS'],
+    'digests': {
+      for (final key in ['capability', 'catalog', 'resource', 'source'])
+        key: digest,
+    },
+    'explicitEnabledFeatures': ['HOME', 'SCAN'],
+    'identity': {'platform': config['platform']},
+    'permissions': [],
+    'resolvedFeatures': ['HOME', 'SCAN', 'SETTINGS'],
+    'shell': <String, dynamic>{
+      'appBar': [
+        {'featureKey': 'HOME', 'label': 'Home', 'order': 0, 'visible': true},
+      ],
+      'personalCenter': [],
+      'startupFeature': 'HOME',
+      if (withHome)
+        'home': <String, dynamic>{
+          'configured': true,
+          'revision': 0,
+          'items': <Json>[
+            {
+              'id': '1',
+              'entryKey': 'SCAN',
+              'featureKey': 'SCAN',
+              'modeTag': 'document',
+              'tier': 'primary',
+              'sortOrder': -1,
+              'label': '  Scan document  ',
+            },
+            {'featureKey': 'SETTINGS', 'tier': 'secondary', 'sortOrder': 2},
+          ],
+        },
+    },
+    'signing': {},
+    'targetFacts': {},
+    'targets': config['targets'],
+    'appearance': {
+      'contractVersion': 1,
+      'defaultPresentationKey': 'PLUME',
+      'presentations': [
+        {
+          'presentationKey': 'PLUME',
+          'styleKey': 'PLUME',
+          'name': 'Plume',
+          'order': 0,
+          'directoryRevision': 1,
+          'featureKeys': ['HOME', 'SCAN', 'SETTINGS'],
+          'defaultThemeKey': 'DEFAULT',
+          'themes': [theme],
+        },
+      ],
+    },
+  };
+}
+
 Json androidRequest(
   String path, {
   String password = 'changeit',
