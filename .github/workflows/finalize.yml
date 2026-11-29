@@ -32,7 +32,7 @@ permissions:
 jobs:
   finalize:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     permissions:
       contents: read
       id-token: write
@@ -70,6 +70,7 @@ jobs:
         shell: bash
         env:
           HAWK_BASE_URL: ${{ secrets.HAWK_BASE_URL }}
+          HAWK_OIDC_AUDIENCE: ${{ secrets.HAWK_OIDC_AUDIENCE }}
           HAWK_CALLBACK_STAGE: finalize
           FAILURE_REASON: ${{ inputs.failure_reason }}
         run: |
@@ -84,6 +85,7 @@ jobs:
         shell: bash
         env:
           HAWK_BASE_URL: ${{ secrets.HAWK_BASE_URL }}
+          HAWK_OIDC_AUDIENCE: ${{ secrets.HAWK_OIDC_AUDIENCE }}
           HAWK_CALLBACK_STAGE: finalize
         run: scripts/report-result failed "Buildbox workflow was cancelled in GitHub run $BUILDBOX_GITHUB_RUN_ID"
 
@@ -105,6 +107,7 @@ jobs:
         if: ${{ success() && inputs.prepare_result == 'success' && inputs.compile_result != 'cancelled' && inputs.sign_result != 'cancelled' }}
         env:
           HAWK_BASE_URL: ${{ secrets.HAWK_BASE_URL }}
+          HAWK_OIDC_AUDIENCE: ${{ secrets.HAWK_OIDC_AUDIENCE }}
           HAWK_CALLBACK_STAGE: finalize
         run: scripts/report-result running
 
@@ -112,10 +115,14 @@ jobs:
         if: ${{ success() && inputs.sign_result == 'success' }}
         env:
           HAWK_BASE_URL: ${{ secrets.HAWK_BASE_URL }}
+          HAWK_OIDC_AUDIENCE: ${{ secrets.HAWK_OIDC_AUDIENCE }}
         run: scripts/request-upload
 
       - name: Upload signed artifacts
         if: ${{ success() && inputs.sign_result == 'success' }}
+        env:
+          HAWK_BASE_URL: ${{ secrets.HAWK_BASE_URL }}
+          HAWK_OIDC_AUDIENCE: ${{ secrets.HAWK_OIDC_AUDIENCE }}
         run: scripts/upload-oss
 
       - name: Refresh finalize receipt credential after upload
@@ -129,14 +136,23 @@ jobs:
         if: ${{ success() && inputs.sign_result == 'success' }}
         env:
           HAWK_BASE_URL: ${{ secrets.HAWK_BASE_URL }}
+          HAWK_OIDC_AUDIENCE: ${{ secrets.HAWK_OIDC_AUDIENCE }}
           HAWK_CALLBACK_STAGE: finalize
         run: scripts/report-result succeeded
+
+      - name: Refresh finalize credential before failure report
+        if: ${{ inputs.prepare_result == 'success' && inputs.compile_result != 'cancelled' && inputs.sign_result != 'cancelled' && (failure() || inputs.sign_result != 'success') }}
+        env:
+          HAWK_BASE_URL: ${{ secrets.HAWK_BASE_URL }}
+          HAWK_OIDC_AUDIENCE: ${{ secrets.HAWK_OIDC_AUDIENCE }}
+        run: scripts/exchange-stage finalize || true
 
       - name: Report workflow failure
         if: ${{ inputs.prepare_result == 'success' && inputs.compile_result != 'cancelled' && inputs.sign_result != 'cancelled' && (failure() || inputs.sign_result != 'success') }}
         shell: bash
         env:
           HAWK_BASE_URL: ${{ secrets.HAWK_BASE_URL }}
+          HAWK_OIDC_AUDIENCE: ${{ secrets.HAWK_OIDC_AUDIENCE }}
           HAWK_CALLBACK_STAGE: finalize
         run: |
           if [[ "${{ inputs.sign_result }}" == "success" ]]; then
