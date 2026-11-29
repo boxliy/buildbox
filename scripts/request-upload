@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Ask Hawk for one finalize upload grant. Prepare Spec reads do not include URLs.
+# Ask Hawk for legacy finalize grants, and defer multipart init to the uploader.
 set -Eeuo pipefail
 set +x
 
@@ -17,6 +17,10 @@ SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 source "$SCRIPT_DIR/lib/targets.sh"
 # shellcheck source=lib/curl_retry.sh
 source "$SCRIPT_DIR/lib/curl_retry.sh"
+# shellcheck source=lib/hawk_auth.sh
+source "$SCRIPT_DIR/lib/hawk_auth.sh"
+# shellcheck source=lib/oss_upload.sh
+source "$SCRIPT_DIR/lib/oss_upload.sh"
 
 [[ -n "${HAWK_BASE_URL:-}" ]] || die 'HAWK_BASE_URL is required'
 [[ -n "${HAWK_STAGE_TOKEN:-}" ]] || die 'HAWK_STAGE_TOKEN is required'
@@ -35,34 +39,29 @@ SIGN_PROOF_JSON="$STATE_DIR/sign-proof.json"
 source "$SPEC_ENV"
 [[ -n "${BUILDBOX_RUN_ID:-}" ]] || die 'BUILDBOX_RUN_ID is required'
 
-BASE_URL=${HAWK_BASE_URL%/}
+THRESHOLD=$(upload_multipart_threshold) || die 'invalid BUILDBOX_MULTIPART_THRESHOLD_BYTES'
+umask 077
 UPLOADS_JSON="$STATE_DIR/uploads.json"
-: >"$UPLOADS_JSON.tmp"
+GRANT_DIR=$(mktemp -d "$STATE_DIR/.upload-grants.XXXXXX")
+trap 'rm -rf "$GRANT_DIR"' EXIT
 
 while IFS= read -r target; do
   artifact=$(jq -ce --arg target "$target" '.[] | select(.target == $target)' "$ARTIFACTS_JSON") \
     || die "missing signed artifact for target: $target"
-  file_name=$(printf '%s' "$artifact" | jq -er '.fileName')
-  byte_size=$(printf '%s' "$artifact" | jq -er '.byteSize')
-  sha256=$(printf '%s' "$artifact" | jq -er '.sha256')
-  body=$(jq -nc \
-    --arg target "$target" \
-    --arg fileName "$target.$target" \
-    --argjson byteSize "$byte_size" \
-    --arg sha256 "$sha256" \
-    --arg contentType "$(target_content_type "$target")" \
-    '{target:$target,fileName:$fileName,contentType:$contentType,byteSize:$byteSize,sha256:$sha256}')
-  response=$(curl_retry --fail --silent --show-error \
-    --request POST \
-    --header "Authorization: Bearer $HAWK_STAGE_TOKEN" \
-    --header 'Content-Type: application/json' \
-    --header 'Accept: application/json' \
-    --data-binary "$body" \
-    "$BASE_URL/api/v1/buildbox/runs/$BUILDBOX_RUN_ID/artifact-uploads")
-  printf '%s\n' "$response" >>"$UPLOADS_JSON.tmp"
-done < <(jq -r '.[]' "$BUILDBOX_TARGETS_JSON")
+  byte_size=$(jq -er '.byteSize | select(type == "number" and floor == . and . > 0)' <<<"$artifact") \
+    || die "invalid signed artifact size for target: $target"
+  sha256=$(jq -er '.sha256' <<<"$artifact")
+  body=$(upload_request_body "$target" "$byte_size" "$sha256")
+  if ((byte_size > THRESHOLD)); then
+    jq -c '{target,multipart:.}' <<<"$body"
+  else
+    legacy_upload_grant "$body" "$GRANT_DIR/grant.json"
+    cat "$GRANT_DIR/grant.json"
+    printf '\n'
+  fi
+done < <(jq -r '.[]' "$BUILDBOX_TARGETS_JSON") >"$GRANT_DIR/grants.jsonl"
 
-jq -s '.' <"$UPLOADS_JSON.tmp" >"$UPLOADS_JSON"
-rm -f "$UPLOADS_JSON.tmp"
+jq -s '.' "$GRANT_DIR/grants.jsonl" >"$GRANT_DIR/uploads.json"
+mv "$GRANT_DIR/uploads.json" "$UPLOADS_JSON"
 printf 'BUILDBOX_UPLOADS_JSON=%q\n' "$UPLOADS_JSON" >>"$SPEC_ENV"
-printf 'Requested upload grants for run %s\n' "$BUILDBOX_RUN_ID"
+printf 'Prepared uploads for run %s\n' "$BUILDBOX_RUN_ID"

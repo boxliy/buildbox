@@ -40,9 +40,10 @@ source "$SCRIPT_DIR/lib/curl_retry.sh"
 
 [[ "$HAWK_BASE_URL" == https://* ]] || die 'Hawk requires HTTPS'
 AUDIENCE=$(printf '%s' "${HAWK_OIDC_AUDIENCE:?HAWK_OIDC_AUDIENCE is required}" | jq -sRr @uri)
-OIDC_RESPONSE=$(curl_retry --fail --silent --show-error \
+OIDC_RESPONSE=$(curl_retry --disable --fail --silent --globoff \
   --header "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
-  "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=${AUDIENCE}")
+  "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=${AUDIENCE}" 2>/dev/null) \
+  || die 'GitHub OIDC request failed'
 OIDC_TOKEN=$(printf '%s' "$OIDC_RESPONSE" | jq -er '.value | select(type == "string" and length > 0)') \
   || die 'GitHub did not return an OIDC token'
 
@@ -50,7 +51,7 @@ OIDC_TOKEN=$(printf '%s' "$OIDC_RESPONSE" | jq -er '.value | select(type == "str
 # script or step environment, which GitHub prints before masking runs.
 DISPATCH_PROOF=$(jq -r '.inputs.dispatch_proof // ""' "${GITHUB_EVENT_PATH:?}")
 [[ -z "$DISPATCH_PROOF" || "$DISPATCH_PROOF" =~ ^[0-9a-f]{64}$ ]] || die 'invalid dispatch proof'
-if [[ -n "$DISPATCH_PROOF" ]]; then
+if [[ -n "$DISPATCH_PROOF" && "${GITHUB_ACTIONS:-}" == true ]]; then
   printf '::add-mask::%s\n' "$DISPATCH_PROOF"
 fi
 BASE_URL=${HAWK_BASE_URL%/}
@@ -61,19 +62,22 @@ EXCHANGE_BODY=$(jq -nc \
   --arg stage "$STAGE" \
   --arg dispatchProof "$DISPATCH_PROOF" \
   '{oidcToken: $oidcToken, runId: $runId, stage: $stage, dispatchProof: $dispatchProof}')
-RESPONSE=$(curl_retry --fail --silent --show-error \
+RESPONSE=$(curl_retry --disable --fail --silent --globoff \
   --request POST \
   --header 'Content-Type: application/json' \
   --header 'Accept: application/json' \
   --data-binary "$EXCHANGE_BODY" \
-  "$BASE_URL/api/v1/buildbox/auth/exchange")
+  "$BASE_URL/api/v1/buildbox/auth/exchange" 2>/dev/null) \
+  || die 'Hawk stage exchange request failed'
 TOKEN=$(printf '%s' "$RESPONSE" | jq -er '.token | select(type == "string" and length > 0)') \
   || die 'Hawk did not return a stage credential'
 RETURNED_STAGE=$(printf '%s' "$RESPONSE" | jq -er '.stage')
 [[ "$RETURNED_STAGE" == "$STAGE" ]] || die 'stage credential does not match the requested stage'
 
 # Mask dynamically minted credentials before later steps inherit GITHUB_ENV.
-printf '::add-mask::%s\n' "$TOKEN"
+if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+  printf '::add-mask::%s\n' "$TOKEN"
+fi
 umask 077
 if grep -q '^HAWK_STAGE_TOKEN=' "$GITHUB_ENV"; then
   # grep -v exits 1 when the token is the only line. That is success under set -e.

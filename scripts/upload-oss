@@ -16,6 +16,12 @@ SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 source "$SCRIPT_DIR/lib/targets.sh"
 # shellcheck source=lib/curl_retry.sh
 source "$SCRIPT_DIR/lib/curl_retry.sh"
+# shellcheck source=lib/hawk_auth.sh
+source "$SCRIPT_DIR/lib/hawk_auth.sh"
+# shellcheck source=lib/oss_upload.sh
+source "$SCRIPT_DIR/lib/oss_upload.sh"
+# shellcheck source=lib/multipart_upload.sh
+source "$SCRIPT_DIR/lib/multipart_upload.sh"
 
 STATE_DIR=${BUILDBOX_STATE_DIR:-${RUNNER_TEMP:-/tmp}/buildbox}
 SPEC_ENV="$STATE_DIR/spec.env"
@@ -28,7 +34,7 @@ SIGN_PROOF_JSON="$STATE_DIR/sign-proof.json"
 [[ -f "$SIGN_PROOF_JSON" ]] || die "missing sign proof: $SIGN_PROOF_JSON"
 SIGNER=$(jq -er '.signer | select(type == "string" and length > 0)' "$SIGN_PROOF_JSON") || die 'sign proof has no signer'
 case "$SIGNER" in
-  *stub* | *unimplemented*) die "refusing to upload unsigned signer: $SIGNER" ;;
+  *stub* | *unimplemented*) die 'refusing to upload unsigned signer' ;;
 esac
 jq -e 'all(.[]; .signMode == "signed")' "$BUILDBOX_ARTIFACTS_JSON" >/dev/null \
   || die 'refusing to upload artifacts that are not signMode=signed'
@@ -38,17 +44,46 @@ require_command jq
 require_command sha256sum
 require_command wc
 
-VERIFIED_DIR="$STATE_DIR/verified-artifacts"
-mkdir -p "$VERIFIED_DIR"
+umask 077
+UPLOAD_WORK_DIR=$(mktemp -d "$STATE_DIR/.oss-upload.XXXXXX")
+cleanup() {
+  rm -f "$UPLOAD_WORK_DIR/chunk" "$UPLOAD_WORK_DIR/put.headers"
+  if [[ -n "$MULTIPART_ABORT_BODY" ]]; then
+    if ! BUILDBOX_CURL_TIMEOUT=10 hawk_post "$MULTIPART_ENDPOINT/abort" "$MULTIPART_ABORT_BODY" "$UPLOAD_WORK_DIR/hawk.json"; then
+      printf 'upload-oss: multipart abort failed (HTTP %s)\n' "${HAWK_HTTP_STATUS:-unavailable}" >&2
+    fi
+  fi
+  rm -rf "$UPLOAD_WORK_DIR"
+}
+trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 while IFS= read -r target; do
   artifact_file_name=$(target_artifact_basename "$target") || die "unsupported artifact target: $target"
   artifact_path="$STATE_DIR/artifacts/$artifact_file_name"
-  upload_url=$(jq -er --arg target "$target" '.[] | select(.target == $target) | .url' "$BUILDBOX_UPLOADS_JSON") || die "missing upload url for target: $target"
   [[ -f "$artifact_path" ]] || die "artifact not found: $artifact_path"
+  grant=$(jq -ce --arg target "$target" '.[] | select(.target == $target)' "$BUILDBOX_UPLOADS_JSON" 2>/dev/null) \
+    || die "missing upload grant for target: $target"
 
   artifact_sha256=$(sha256sum "$artifact_path" | awk '{print $1}')
   artifact_byte_size=$(wc -c <"$artifact_path" | tr -d '[:space:]')
+  if jq -e '.multipart | type == "object"' <<<"$grant" >/dev/null; then
+    [[ -n "${HAWK_BASE_URL:-}" ]] || die 'HAWK_BASE_URL is required for multipart'
+    [[ -n "${HAWK_STAGE_TOKEN:-}" ]] || die 'HAWK_STAGE_TOKEN is required for multipart'
+    require_command dd
+    part_size=$(upload_multipart_part_size) || die 'BUILDBOX_MULTIPART_PART_SIZE_BYTES must be between 8388608 and 16777216'
+    body=$(upload_request_body "$target" "$artifact_byte_size" "sha256:$artifact_sha256")
+    jq -e --argjson body "$body" '.multipart == $body' <<<"$grant" >/dev/null \
+      || die "signed artifact changed before upload for target: $target"
+    multipart_upload "$body" "$artifact_path" "$part_size"
+  else
+    oss_put "$grant" "$artifact_path" "$UPLOAD_WORK_DIR/put.headers" \
+      || die "legacy upload failed (HTTP ${OSS_HTTP_STATUS:-unavailable})"
+    rm -f "$UPLOAD_WORK_DIR/put.headers"
+  fi
+
   jq -n \
     --arg target "$target" \
     --arg path "$artifact_path" \
@@ -56,18 +91,9 @@ while IFS= read -r target; do
     --arg sha256 "sha256:$artifact_sha256" \
     --argjson byteSize "$artifact_byte_size" \
     '{target: $target, path: $path, fileName: $fileName, sha256: $sha256, byteSize: $byteSize}' \
-    >"$VERIFIED_DIR/$target.json"
-
-  CURL_ARGS=(--fail --silent --show-error --request PUT)
-  while IFS= read -r encoded; do
-    key=$(printf '%s' "$encoded" | base64 --decode | jq -r '.[0]')
-    value=$(printf '%s' "$encoded" | base64 --decode | jq -r '.[1] | tostring')
-    CURL_ARGS+=(--header "${key}: ${value}")
-  done < <(jq -r --arg target "$target" '.[] | select(.target == $target) | .headers | to_entries[] | [.key, .value] | @base64' "$BUILDBOX_UPLOADS_JSON")
-
-  BUILDBOX_CURL_TIMEOUT=${BUILDBOX_CURL_TIMEOUT:-300}
-  curl_retry "${CURL_ARGS[@]}" --upload-file "$artifact_path" "$upload_url"
+    >"$UPLOAD_WORK_DIR/verified-$target.json"
   printf 'Uploaded %s for run %s\n' "$target" "$BUILDBOX_RUN_ID"
 done < <(jq -r '.[]' "$BUILDBOX_TARGETS_JSON")
 
-jq -s '.' "$VERIFIED_DIR"/*.json >"$BUILDBOX_ARTIFACTS_JSON"
+jq -s '.' "$UPLOAD_WORK_DIR"/verified-*.json >"$UPLOAD_WORK_DIR/artifacts.json"
+mv "$UPLOAD_WORK_DIR/artifacts.json" "$BUILDBOX_ARTIFACTS_JSON"

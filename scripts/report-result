@@ -37,6 +37,8 @@ require_command jq
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # shellcheck source=lib/curl_retry.sh
 source "$SCRIPT_DIR/lib/curl_retry.sh"
+# shellcheck source=lib/hawk_auth.sh
+source "$SCRIPT_DIR/lib/hawk_auth.sh"
 
 STATE_DIR=${BUILDBOX_STATE_DIR:-${RUNNER_TEMP:-/tmp}/buildbox}
 mkdir -p "$STATE_DIR"
@@ -53,8 +55,6 @@ fi
 BUILDBOX_ARTIFACTS_JSON="$STATE_DIR/artifacts.json"
 
 PAYLOAD="$STATE_DIR/callback-${STATUS}.json"
-BASE_URL=${HAWK_BASE_URL%/}
-CALLBACK_URL="$BASE_URL/api/v1/buildbox/runs/$BUILDBOX_RUN_ID/callback"
 
 if [[ "$STATUS" == "succeeded" ]]; then
   [[ -f "$SPEC_ENV" ]] || die "missing spec env: $SPEC_ENV"
@@ -111,11 +111,9 @@ else
     '{status: $status, githubRunId: $githubRunId, artifacts: []}' >"$PAYLOAD"
 fi
 
-curl_retry --fail --silent --show-error \
-  --request POST \
-  --header "Authorization: Bearer $HAWK_STAGE_TOKEN" \
-  --header 'Content-Type: application/json' \
-  --data-binary "@$PAYLOAD" \
-  "$CALLBACK_URL"
+RESPONSE=$(mktemp "$STATE_DIR/.callback-response.XXXXXX")
+trap 'rm -f "$RESPONSE"' EXIT
+hawk_post callback "@$PAYLOAD" "$RESPONSE" \
+  || die "callback failed (HTTP ${HAWK_HTTP_STATUS:-unavailable})"
 
 printf 'Reported %s for run %s\n' "$STATUS" "$BUILDBOX_RUN_ID"
