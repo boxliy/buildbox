@@ -136,6 +136,13 @@ jobs:
           rustup toolchain install "$rust" --profile minimal
           rustup default "$rust"
 
+      - name: Verify frozen compile inputs
+        if: ${{ matrix.item.runtime == 'nsh' }}
+        env:
+          BUILDBOX_SOURCE_ROOT: ${{ github.workspace }}/aviary-source
+          BUILDBOX_VERIFY_TOOLCHAIN: "0"
+        run: scripts/verify-compile-inputs
+
       - name: Install pinned NSH toolchain
         if: ${{ matrix.item.runtime == 'nsh' }}
         env:
@@ -245,6 +252,13 @@ jobs:
           fi
           rustup toolchain install "$rust" --profile minimal
           rustup default "$rust"
+
+      - name: Verify frozen compile inputs
+        if: ${{ matrix.item.runtime == 'nsh' }}
+        env:
+          BUILDBOX_SOURCE_ROOT: ${{ github.workspace }}/aviary-source
+          BUILDBOX_VERIFY_TOOLCHAIN: "0"
+        run: scripts/verify-compile-inputs
 
       - name: Install pinned NSH toolchain
         if: ${{ matrix.item.runtime == 'nsh' }}

@@ -204,7 +204,10 @@ Json validateSpec(Json c) {
       require(same(paths, sorted), 'invalid NSH file inventory');
       for (final v in values) {
         keys(v as Json, {'path', 'sha256'}, exact: true);
-        require(matches(v['sha256'], r'[0-9a-f]{64}'), 'invalid NSH file digest');
+        require(
+          matches(v['sha256'], shaPattern) || matches(v['sha256'], r'[0-9a-f]{64}'),
+          'invalid NSH file digest',
+        );
       }
     }
     final workflow = nsh['workflow'] as Json;
