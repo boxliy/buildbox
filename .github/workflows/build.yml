@@ -180,6 +180,7 @@ jobs:
         run: |
           set -euo pipefail
           (cd aviary-source/waterfowl && CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-2} cargo fetch --locked)
+          (cd aviary-source/waterfowl/apps/swan/native/ios/embed-runtime && CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-2} cargo fetch --locked)
 
       - name: Verify offline compile assembly
         if: ${{ matrix.item.runtime == 'nsh' }}
