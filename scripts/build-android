@@ -217,6 +217,42 @@ elif [[ "$SOURCE_REF" =~ ^[0-9a-fA-F]{40}$ && "$BUILDBOX_COMMIT_SHA" =~ ^[0-9a-f
 fi
 
 "$SCRIPT_DIR/verify-compile-inputs"
+RUNTIME=$(jq -r '.config.assembly.catalog.runtime // "flutter"' "$BUILDBOX_SPEC_JSON")
+if [[ "$RUNTIME" == "nsh" ]]; then
+  # shellcheck source=lib/swan_build.sh
+  source "$SCRIPT_DIR/lib/swan_build.sh"
+  NSH_BIN=${NSH_BIN:-$(command -v nsh || true)}
+  [[ -n "$NSH_BIN" ]] || die 'missing NSH CLI for NSH compile'
+  PREBUILT=${BUILDBOX_ANDROID_PREBUILT_DIR:-}
+  [[ -d "$PREBUILT" ]] || die 'NSH Android compile requires BUILDBOX_ANDROID_PREBUILT_DIR'
+  CLASSES_DEX="$PREBUILT/classes.dex"
+  NATIVE_LIBS="$PREBUILT/native-libs"
+  [[ -f "$CLASSES_DEX" && -d "$NATIVE_LIBS" ]] || die 'prebuilt Android inputs are incomplete'
+  ASSEMBLY_PARENT=$(mktemp -d)
+  STAGING_ROOT="$STATE_DIR/nsh-staging"
+  mkdir -p "$STAGING_ROOT"
+  while IFS= read -r target; do
+    case "$target" in
+      apk | aab)
+        STAGING="$STAGING_ROOT/$target"
+        rm -rf "$STAGING"
+        mkdir -p "$STAGING"
+        run_swan_build "$SOURCE_ROOT" compile-release           --spec "$BUILDBOX_SPEC_JSON" --checkout "$SOURCE_ROOT"           --assembly-parent "$ASSEMBLY_PARENT" --staging "$STAGING" --target "$target"           --nsh-bin "$NSH_BIN" --native-libs-dir "$NATIVE_LIBS" --classes-dex "$CLASSES_DEX"           ${ANDROID_HOME:+--android-sdk "$ANDROID_HOME"} >/dev/null
+        name=$(target_artifact_basename "$target")
+        src="$STAGING/unsigned/swan-unsigned.$target"
+        [[ -f "$src" ]] || die "expected NSH unsigned artifact for $target"
+        cp "$src" "$UNSIGNED_DIR/$name"
+        sha=$(sha256sum "$UNSIGNED_DIR/$name" | awk '{print $1}')
+        bytes=$(wc -c <"$UNSIGNED_DIR/$name" | tr -d '[:space:]')
+        jq -n           --arg target "$target"           --arg path "$UNSIGNED_DIR/$name"           --arg fileName "$name"           --arg sha256 "sha256:$sha"           --argjson byteSize "$bytes"           '{target: $target, path: $path, fileName: $fileName, sha256: $sha256, byteSize: $byteSize, stage: "unsigned"}'           >"$UNSIGNED_DIR/$target.json"
+        ;;
+      ipa) die 'ipa compile is not supported in build-android (phase A)' ;;
+      *) die "unsupported artifact target: $target" ;;
+    esac
+  done < <(jq -r '.[]' "$BUILDBOX_TARGETS_JSON")
+  jq -s '.' "$UNSIGNED_DIR"/*.json >"$UNSIGNED_MANIFEST_JSON"
+  exit 0
+fi
 VERSION_NAME=$(jq -er '.config.frozenInputs.versionName' "$BUILDBOX_SPEC_JSON")
 BUILD_NUMBER=$(jq -er '.config.frozenInputs.buildNumber' "$BUILDBOX_SPEC_JSON")
 

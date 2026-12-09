@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+set +x
+source_root=${1:?}
+spec_json=${2:?}
+script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+runtime=$(jq -er '.config.assembly.catalog.runtime // "flutter"' "$spec_json")
+if [[ "$runtime" == "nsh" ]]; then
+  jq -er '.nsh.version' "$source_root/waterfowl/toolchain.lock.json"
+  exit 0
+fi
+"$script_dir/resolve-flutter-version" "$source_root" "$spec_json"

@@ -4,20 +4,29 @@ set +x
 state=${BUILDBOX_STATE_DIR:?}
 source_root=${BUILDBOX_SOURCE_ROOT:-${GITHUB_WORKSPACE:?}/aviary-source}
 script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-# This is untrusted compile code, executed only on the credential-free runner.
+# shellcheck source=lib/swan_build.sh
+source "$script_dir/lib/swan_build.sh"
 [[ -z "${HAWK_STAGE_TOKEN+x}" && -z "${ACTIONS_ID_TOKEN_REQUEST_TOKEN+x}" ]] || { echo 'compile runner must not carry stage credentials' >&2; exit 1; }
 actual=$("$script_dir/dart-tool" spec-identity "$state/spec.json") \
   || { echo 'Prepared Build Spec failed validation before native assembly' >&2; exit 1; }
 expected=$(jq -er '.specHash' "$state/spec.json")
 [[ "$actual" == "$expected" ]] || { echo 'Prepared Spec digest mismatch' >&2; exit 1; }
-# Bootstrap application-source tools only on the isolated compile runner.
 # shellcheck source=lib/mirrors.sh
 source "$script_dir/lib/mirrors.sh"
 configure_source_mirrors "$source_root"
-(cd "$source_root/waterfowl/tools/swan_build" && dart pub get --enforce-lockfile)
 "$script_dir/dart-tool" verify-source-catalog "$state/spec.json" "$source_root"
 jq -e '.config' "$state/spec.json" >"$state/native-config.json"
-# Assembly can report raw configuration values. Log only validated identity and context.
+runtime=$(jq -er '.config.assembly.catalog.runtime // "flutter"' "$state/spec.json")
+if [[ "$runtime" == "nsh" ]]; then
+  run_swan_build "$source_root" verify-compile-stage --spec "$state/spec.json" --checkout "$source_root" >/dev/null
+  expected=$("$script_dir/resolve-runtime-toolchain" "$source_root" "$state/spec.json")
+  nsh_bin=${NSH_BIN:-$(command -v nsh || true)}
+  [[ -n "$nsh_bin" ]] || { echo 'Native NSH assembly requires the pinned NSH CLI' >&2; exit 1; }
+  actual=$($nsh_bin --version | awk '{print $2}' | tr -d '()')
+  [[ "$actual" == "$expected" ]] || { echo 'NSH toolchain does not match frozen inputs' >&2; exit 1; }
+  (cd "$source_root/waterfowl" && CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-2} cargo fetch --locked) >/dev/null
+  exit 0
+fi
 flutter_executable=$(command -v flutter) || { echo 'Native assembly requires Flutter' >&2; exit 1; }
 if ! dart run "$source_root/waterfowl/tools/swan_build/bin/assemble.dart" \
   --spec "$state/native-config.json" --checkout "$source_root" \

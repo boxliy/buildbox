@@ -28,8 +28,23 @@ Future<void> verifySourceCatalog(String specPath, String checkout) async {
     commit == config['commitSha'],
     'build checkout is not frozen source commit',
   );
+  final assembly = config['assembly'] as Json;
+  final frozenCatalog = assembly['catalog'] as Json;
+  if (frozenCatalog['schemaVersion'] == 2 && frozenCatalog['runtime'] == 'nsh') {
+    final envelope = <String, dynamic>{
+      'catalog': frozenCatalog,
+      'digest': assembly['catalogDigest'],
+    };
+    final tmp = File('${checkout}/.buildbox-catalog-envelope.json');
+    writeJson(tmp.path, envelope);
+    await tool([
+      'bash',
+      '-lc',
+      "cd '$checkout/waterfowl' && CARGO_BUILD_JOBS=2 cargo run --locked -q -p swan_build -- verify-source-catalog --repo '$checkout' --revision '$commit' --catalog '${tmp.path}'",
+    ]);
+    return;
+  }
   // Application-source code executes only in the credential-free compile job.
-  // The source-owned tool resolves from its own lockfile, never this package.
   final output = await tool([
     Platform.resolvedExecutable,
     'run',
@@ -40,7 +55,6 @@ Future<void> verifySourceCatalog(String specPath, String checkout) async {
     commit,
   ]);
   final catalog = (strictJson(output) as Json)['catalog'];
-  final assembly = config['assembly'] as Json;
   require(
     same(catalog, assembly['catalog']) &&
         hashJson(catalog) == assembly['catalogDigest'],
