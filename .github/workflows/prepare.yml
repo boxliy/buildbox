@@ -131,9 +131,16 @@ jobs:
           BUILDBOX_CHECKOUT_REPOSITORY: ${{ steps.spec.outputs.checkout_repository }}
         run: scripts/checkout-source "$GITHUB_WORKSPACE/aviary-source" "${{ steps.spec.outputs.source_ref }}"
 
-      - name: Resolve Flutter version from source
-        id: flutter
-        run: scripts/resolve-flutter-version "$GITHUB_WORKSPACE/aviary-source" "$BUILDBOX_STATE_DIR/spec.json"
+      - name: Resolve runtime toolchain from source
+        id: runtime
+        run: |
+          runtime=$(jq -er '.config.assembly.catalog.runtime // "flutter"' "$BUILDBOX_STATE_DIR/spec.json")
+          echo "runtime=$runtime" >>"$GITHUB_OUTPUT"
+          if [[ "$runtime" == "nsh" ]]; then
+            scripts/resolve-runtime-toolchain "$GITHUB_WORKSPACE/aviary-source" "$BUILDBOX_STATE_DIR/spec.json"
+          else
+            scripts/resolve-flutter-version "$GITHUB_WORKSPACE/aviary-source" "$BUILDBOX_STATE_DIR/spec.json"
+          fi
 
       - name: Preserve source permissions and Git object identity
         run: tar -cf "$RUNNER_TEMP/source.tar" -C "$GITHUB_WORKSPACE" aviary-source

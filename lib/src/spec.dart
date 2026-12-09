@@ -146,6 +146,7 @@ Json validateSpec(Json c) {
     'signingReference',
     'xcodeBuild',
     'iosComponentTargets',
+    'nsh',
   });
   for (final key in [
     'tenantId',
@@ -170,9 +171,25 @@ Json validateSpec(Json c) {
                   matches(commitSha, r'[0-9a-fA-F]{40}')),
     'invalid frozen version or source',
   );
-  for (final key in ['flutterVersion', 'versionName']) {
+  require(
+    matches(f['versionName'], r'[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}'),
+    'invalid frozen version',
+  );
+  final catalog = (c['assembly'] as Json?)?['catalog'] as Json?;
+  final isNsh = catalog != null &&
+      catalog['schemaVersion'] == 2 &&
+      catalog['runtime'] == 'nsh';
+  if (isNsh) {
+    require(f['flutterVersion'] == null, 'NSH freezes must not carry flutterVersion');
+    require(f['fvmrc'] == null, 'NSH freezes must not carry fvmrc');
+    keys(f['nsh'] as Json, {
+      'catalogDigest',
+      'toolchain',
+      'lockfileDigest',
+    }, exact: true);
+  } else {
     require(
-      matches(f[key], r'[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}'),
+      matches(f['flutterVersion'], r'[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}'),
       'invalid frozen version',
     );
   }

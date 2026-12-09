@@ -223,21 +223,16 @@ if [[ "$RUNTIME" == "nsh" ]]; then
   source "$SCRIPT_DIR/lib/swan_build.sh"
   NSH_BIN=${NSH_BIN:-$(command -v nsh || true)}
   [[ -n "$NSH_BIN" ]] || die 'missing NSH CLI for NSH compile'
-  PREBUILT=${BUILDBOX_ANDROID_PREBUILT_DIR:-}
-  [[ -d "$PREBUILT" ]] || die 'NSH Android compile requires BUILDBOX_ANDROID_PREBUILT_DIR'
-  CLASSES_DEX="$PREBUILT/classes.dex"
-  NATIVE_LIBS="$PREBUILT/native-libs"
-  [[ -f "$CLASSES_DEX" && -d "$NATIVE_LIBS" ]] || die 'prebuilt Android inputs are incomplete'
   ASSEMBLY_PARENT=$(mktemp -d)
   STAGING_ROOT="$STATE_DIR/nsh-staging"
-  mkdir -p "$STAGING_ROOT"
+  mkdir -p "$STAGING_ROOT" "$UNSIGNED_DIR"
   while IFS= read -r target; do
     case "$target" in
       apk | aab)
         STAGING="$STAGING_ROOT/$target"
         rm -rf "$STAGING"
         mkdir -p "$STAGING"
-        run_swan_build "$SOURCE_ROOT" compile-release           --spec "$BUILDBOX_SPEC_JSON" --checkout "$SOURCE_ROOT"           --assembly-parent "$ASSEMBLY_PARENT" --staging "$STAGING" --target "$target"           --nsh-bin "$NSH_BIN" --native-libs-dir "$NATIVE_LIBS" --classes-dex "$CLASSES_DEX"           ${ANDROID_HOME:+--android-sdk "$ANDROID_HOME"} >/dev/null
+        run_swan_build "$SOURCE_ROOT" compile-release           --spec "$BUILDBOX_SPEC_JSON" --checkout "$SOURCE_ROOT"           --assembly-parent "$ASSEMBLY_PARENT" --staging "$STAGING" --target "$target"           --nsh-bin "$NSH_BIN" >/dev/null
         name=$(target_artifact_basename "$target")
         src="$STAGING/unsigned/swan-unsigned.$target"
         [[ -f "$src" ]] || die "expected NSH unsigned artifact for $target"
