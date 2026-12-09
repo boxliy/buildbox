@@ -182,11 +182,45 @@ Json validateSpec(Json c) {
   if (isNsh) {
     require(f['flutterVersion'] == null, 'NSH freezes must not carry flutterVersion');
     require(f['fvmrc'] == null, 'NSH freezes must not carry fvmrc');
-    keys(f['nsh'] as Json, {
-      'catalogDigest',
+    final nsh = f['nsh'] as Json;
+    keys(nsh, {
+      'runtime',
       'toolchain',
       'lockfileDigest',
+      'lockfileInventory',
+      'catalogDigest',
+      'registrationDigest',
+      'localeFiles',
+      'workflow',
     }, exact: true);
+    require(nsh['runtime'] == 'nsh', 'invalid NSH runtime');
+    require(matches(nsh['lockfileDigest'], shaPattern), 'invalid NSH lockfile digest');
+    require(matches(nsh['catalogDigest'], shaPattern), 'invalid NSH catalog digest');
+    require(matches(nsh['registrationDigest'], shaPattern), 'invalid NSH registration digest');
+    for (final group in ['lockfileInventory', 'localeFiles']) {
+      final values = nsh[group] as List;
+      final paths = values.map((v) => v['path'] as String).toList();
+      final sorted = paths.toSet().toList()..sort();
+      require(same(paths, sorted), 'invalid NSH file inventory');
+      for (final v in values) {
+        keys(v as Json, {'path', 'sha256'}, exact: true);
+        require(matches(v['sha256'], r'[0-9a-f]{64}'), 'invalid NSH file digest');
+      }
+    }
+    final workflow = nsh['workflow'] as Json;
+    keys(workflow, {
+      'repository',
+      'repositoryId',
+      'workflow',
+      'gitRef',
+      'approvedSha',
+    }, exact: true);
+    require(
+      workflow['repositoryId'] is int &&
+          (workflow['workflow'] as String).endsWith('.yml') &&
+          matches(workflow['approvedSha'], r'[0-9a-f]{40}'),
+      'invalid NSH workflow identity',
+    );
   } else {
     require(
       matches(f['flutterVersion'], r'[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}'),

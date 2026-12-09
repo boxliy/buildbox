@@ -11,6 +11,11 @@ source_root=${BUILDBOX_SOURCE_ROOT:-${GITHUB_WORKSPACE:?}/aviary-source}
 source "$script_dir/lib/mirrors.sh"
 configure_source_mirrors "$source_root"
 "$script_dir/verify-compile-inputs"
+expected_xcode=$(jq -r '.config.frozenInputs.xcodeBuild // empty' "$state/spec.json")
+if [[ -n "$expected_xcode" ]]; then
+  actual_xcode=$(xcodebuild -version | awk '/Build version/ {print $3}')
+  [[ "$actual_xcode" == "$expected_xcode" ]] || { echo 'Xcode build mismatch' >&2; exit 1; }
+fi
 runtime=$(jq -r '.config.assembly.catalog.runtime // "flutter"' "$state/spec.json")
 if [[ "$runtime" == "nsh" ]]; then
   # shellcheck source=lib/swan_build.sh
@@ -33,11 +38,6 @@ if [[ "$runtime" == "nsh" ]]; then
   exit 0
 fi
 jq -e '.config.platform == "ios" and .config.targets == ["ipa"]' "$state/spec.json" >/dev/null
-expected_xcode=$(jq -r '.config.frozenInputs.xcodeBuild // empty' "$state/spec.json")
-if [[ -n "$expected_xcode" ]]; then
-  actual_xcode=$(xcodebuild -version | awk '/Build version/ {print $3}')
-  [[ "$actual_xcode" == "$expected_xcode" ]] || { echo 'Xcode build mismatch' >&2; exit 1; }
-fi
 version=$(jq -er '.config.frozenInputs.versionName' "$state/spec.json")
 number=$(jq -er '.config.frozenInputs.buildNumber' "$state/spec.json")
 identifier=$(jq -er '.config.applicationIdentifier' "$state/spec.json")

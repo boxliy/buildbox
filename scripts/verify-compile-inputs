@@ -13,8 +13,11 @@ expected=$(jq -er '.specHash' "$state/spec.json")
 commit=$(jq -er '.config.commitSha' "$state/spec.json")
 head=$(git -C "$source_root" rev-parse HEAD)
 [[ "$head" == "$commit" ]] || { echo 'build checkout is not frozen source commit' >&2; exit 1; }
+git -C "$source_root" diff --quiet || { echo 'build checkout has local modifications' >&2; exit 1; }
+git -C "$source_root" diff --cached --quiet || { echo 'build checkout has staged modifications' >&2; exit 1; }
 runtime=$(jq -er '.config.assembly.catalog.runtime // "flutter"' "$state/spec.json")
 if [[ "$runtime" == "nsh" ]]; then
+  "$script_dir/dart-tool" verify-source-catalog "$state/spec.json" "$source_root"
   run_swan_build "$source_root" verify-compile-stage --spec "$state/spec.json" --checkout "$source_root" >/dev/null
   expected=$("$script_dir/resolve-runtime-toolchain" "$source_root" "$state/spec.json")
   nsh_bin=${NSH_BIN:-$(command -v nsh || true)}
