@@ -274,6 +274,29 @@ void main() {
       }
     },
   );
+
+  test('compile workflows reference existing verify shell scripts', () {
+    final build = File('.github/workflows/build.yml').readAsStringSync();
+    for (final script in [
+      'scripts/verify-frozen-source.sh',
+      'scripts/verify-compile-assembly.sh',
+    ]) {
+      expect(
+        build.contains(script),
+        isTrue,
+        reason: 'build workflow must invoke $script',
+      );
+      expect(
+        File(script).existsSync(),
+        isTrue,
+        reason: 'trusted workflow script $script must exist',
+      );
+    }
+    expect(build.contains('verify-frozen-source
+'), isFalse);
+    expect(build.contains('verify-compile-assembly
+'), isFalse);
+  });
   test(
     'privileged jobs and artifact transport stay private, compile has no stage credential',
     () {
