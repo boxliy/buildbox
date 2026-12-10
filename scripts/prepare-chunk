@@ -73,7 +73,8 @@ prepare_one() {
   [[ "$BUILDBOX_CHECKOUT_REPOSITORY" == "$PRIMARY_CHECKOUT" ]] || return 1
   [[ "$BUILDBOX_SOURCE_REF" == "$PRIMARY_REF" ]] || return 1
   platform=$(jq -er '.config.platform | select(. == "android" or . == "ios")' "$state/spec.json") || return 1
-  version=$(GITHUB_OUTPUT=/dev/null "$SCRIPT_DIR/resolve-flutter-version" "$GITHUB_WORKSPACE/aviary-source" "$state/spec.json") || return 1
+  runtime=$(jq -er '.config.assembly.catalog.runtime // "flutter"' "$state/spec.json") || return 1
+  version=$(GITHUB_OUTPUT=/dev/null "$SCRIPT_DIR/resolve-runtime-toolchain" "$GITHUB_WORKSPACE/aviary-source" "$state/spec.json") || return 1
   "$SCRIPT_DIR/export-job-inputs" compile "$COMPILE_ROOT/$id" || return 1
   "$SCRIPT_DIR/export-job-inputs" sign "$SIGN_ROOT/$id" || return 1
   base=${HAWK_BASE_URL%/}
@@ -81,9 +82,9 @@ prepare_one() {
     --header "Authorization: Bearer $HAWK_STAGE_TOKEN" \
     "$base/api/v1/buildbox/runs/$id/prepare-complete" || return 1
   if [[ "$platform" == android ]]; then
-    ANDROID_MATRIX=$(jq -c --arg id "$id" --arg version "$version" '. + [{build_run_id:$id, flutter_version:$version}]' <<<"$ANDROID_MATRIX") || return 1
+    ANDROID_MATRIX=$(jq -c --arg id "$id" --arg version "$version" --arg runtime "$runtime" '. + [{build_run_id:$id, toolchain_version:$version, runtime:$runtime}]' <<<"$ANDROID_MATRIX") || return 1
   else
-    IOS_MATRIX=$(jq -c --arg id "$id" --arg version "$version" '. + [{build_run_id:$id, flutter_version:$version}]' <<<"$IOS_MATRIX") || return 1
+    IOS_MATRIX=$(jq -c --arg id "$id" --arg version "$version" --arg runtime "$runtime" '. + [{build_run_id:$id, toolchain_version:$version, runtime:$runtime}]' <<<"$IOS_MATRIX") || return 1
   fi
 }
 

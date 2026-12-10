@@ -11,12 +11,33 @@ source_root=${BUILDBOX_SOURCE_ROOT:-${GITHUB_WORKSPACE:?}/aviary-source}
 source "$script_dir/lib/mirrors.sh"
 configure_source_mirrors "$source_root"
 "$script_dir/verify-compile-inputs"
-jq -e '.config.platform == "ios" and .config.targets == ["ipa"]' "$state/spec.json" >/dev/null
 expected_xcode=$(jq -r '.config.frozenInputs.xcodeBuild // empty' "$state/spec.json")
 if [[ -n "$expected_xcode" ]]; then
   actual_xcode=$(xcodebuild -version | awk '/Build version/ {print $3}')
   [[ "$actual_xcode" == "$expected_xcode" ]] || { echo 'Xcode build mismatch' >&2; exit 1; }
 fi
+runtime=$(jq -r '.config.assembly.catalog.runtime // "flutter"' "$state/spec.json")
+if [[ "$runtime" == "nsh" ]]; then
+  # shellcheck source=lib/swan_build.sh
+  source "$script_dir/lib/swan_build.sh"
+  nsh_bin=${NSH_BIN:-$(command -v nsh || true)}
+  [[ -n "$nsh_bin" ]] || { echo 'missing NSH CLI for NSH compile' >&2; exit 1; }
+  assembly_parent=$(mktemp -d)
+  staging="$state/nsh-staging/ipa"
+  rm -rf "$staging"
+  mkdir -p "$staging" "$state/unsigned"
+  run_swan_build "$source_root" compile-release     --spec "$state/spec.json" --checkout "$source_root"     --assembly-parent "$assembly_parent" --staging "$staging" --target ipa     --nsh-bin "$nsh_bin" >/dev/null
+  name=swan-release.ipa
+  src="$staging/unsigned/swan-unsigned.ipa"
+  [[ -f "$src" ]] || { echo "expected NSH unsigned ipa at $src" >&2; exit 1; }
+  cp "$src" "$state/unsigned/$name"
+  ipa_sha256=$(shasum -a 256 "$state/unsigned/$name" | awk '{print $1}')
+  ipa_byte_size=$(wc -c <"$state/unsigned/$name" | tr -d '[:space:]')
+  jq -n     --arg path "$state/unsigned/$name"     --arg fileName "$name"     --arg sha256 "sha256:$ipa_sha256"     --argjson byteSize "$ipa_byte_size"     '{target: "ipa", path: $path, fileName: $fileName, sha256: $sha256, byteSize: $byteSize, stage: "unsigned"}'     >"$state/unsigned/ipa.json"
+  jq -s '.' "$state/unsigned"/*.json >"$state/unsigned-manifest.json"
+  exit 0
+fi
+jq -e '.config.platform == "ios" and .config.targets == ["ipa"]' "$state/spec.json" >/dev/null
 version=$(jq -er '.config.frozenInputs.versionName' "$state/spec.json")
 number=$(jq -er '.config.frozenInputs.buildNumber' "$state/spec.json")
 identifier=$(jq -er '.config.applicationIdentifier' "$state/spec.json")

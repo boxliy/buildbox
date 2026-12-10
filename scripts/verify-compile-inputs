@@ -4,24 +4,39 @@ set +x
 state=${BUILDBOX_STATE_DIR:?}
 source_root=${BUILDBOX_SOURCE_ROOT:-${GITHUB_WORKSPACE:?}/aviary-source}
 script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-# This is untrusted compile code, executed only on the credential-free runner.
-[[ -z "${HAWK_STAGE_TOKEN+x}" && -z "${ACTIONS_ID_TOKEN_REQUEST_TOKEN+x}" ]] || { echo 'compile runner must not carry stage credentials' >&2; exit 1; }
-actual=$("$script_dir/dart-tool" spec-identity "$state/spec.json") \
-  || { echo 'Prepared Build Spec failed validation before native assembly' >&2; exit 1; }
+# shellcheck source=lib/swan_build.sh
+source "$script_dir/lib/swan_build.sh"
+[[ -z "${HAWK_STAGE_TOKEN+x}" && -z "${ACTIONS_ID_TOKEN_REQUEST_TOKEN+x}" && -z "${ACTIONS_ID_TOKEN_REQUEST_URL+x}" ]]   || { echo 'compile runner must not carry stage credentials' >&2; exit 1; }
+actual=$("$script_dir/dart-tool" spec-identity "$state/spec.json")   || { echo 'Prepared Build Spec failed validation before native assembly' >&2; exit 1; }
 expected=$(jq -er '.specHash' "$state/spec.json")
 [[ "$actual" == "$expected" ]] || { echo 'Prepared Spec digest mismatch' >&2; exit 1; }
-# Bootstrap application-source tools only on the isolated compile runner.
+commit=$(jq -er '.config.commitSha' "$state/spec.json")
+head=$(git -C "$source_root" rev-parse HEAD)
+[[ "$head" == "$commit" ]] || { echo 'build checkout is not frozen source commit' >&2; exit 1; }
+git -C "$source_root" diff --quiet || { echo 'build checkout has local modifications' >&2; exit 1; }
+git -C "$source_root" diff --cached --quiet || { echo 'build checkout has staged modifications' >&2; exit 1; }
+[[ -z "$(git -C "$source_root" status --porcelain)" ]] || { echo 'build checkout has untracked paths' >&2; exit 1; }
+runtime=$(jq -er '.config.assembly.catalog.runtime // "flutter"' "$state/spec.json")
+if [[ "$runtime" == "nsh" ]]; then
+  "$script_dir/dart-tool" verify-source-catalog "$state/spec.json" "$source_root"
+  run_swan_build "$source_root" verify-compile-stage --spec "$state/spec.json" --checkout "$source_root" >/dev/null
+  if [[ "${BUILDBOX_VERIFY_TOOLCHAIN:-1}" != "0" ]]; then
+    expected=$("$script_dir/resolve-runtime-toolchain" "$source_root" "$state/spec.json")
+    nsh_bin=${NSH_BIN:-$(command -v nsh || true)}
+    [[ -n "$nsh_bin" ]] || { echo 'Native NSH assembly requires the pinned NSH CLI' >&2; exit 1; }
+    actual=$($nsh_bin --version | awk '{print $2}' | tr -d '()')
+    [[ "$actual" == "$expected" ]] || { echo 'NSH toolchain does not match frozen inputs' >&2; exit 1; }
+    (cd "$source_root/waterfowl" && CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-2} cargo fetch --locked) >/dev/null
+  fi
+  exit 0
+fi
 # shellcheck source=lib/mirrors.sh
 source "$script_dir/lib/mirrors.sh"
 configure_source_mirrors "$source_root"
-(cd "$source_root/waterfowl/tools/swan_build" && dart pub get --enforce-lockfile)
 "$script_dir/dart-tool" verify-source-catalog "$state/spec.json" "$source_root"
 jq -e '.config' "$state/spec.json" >"$state/native-config.json"
-# Assembly can report raw configuration values. Log only validated identity and context.
 flutter_executable=$(command -v flutter) || { echo 'Native assembly requires Flutter' >&2; exit 1; }
-if ! dart run "$source_root/waterfowl/tools/swan_build/bin/assemble.dart" \
-  --spec "$state/native-config.json" --checkout "$source_root" \
-  --flutter-executable "$flutter_executable" >/dev/null 2>&1; then
+if ! dart run "$source_root/waterfowl/tools/swan_build/bin/assemble.dart"   --spec "$state/native-config.json" --checkout "$source_root"   --flutter-executable "$flutter_executable" >/dev/null 2>&1; then
   printf 'Native assembly rejected the prepared config (specHash=%s). Check source compatibility with resolvedFeatures and appConfiguration.shell.home.\n' "$actual" >&2
   exit 1
 fi
@@ -30,4 +45,3 @@ actual=$(flutter --version --machine | jq -er '.frameworkVersion')
 [[ "$actual" == "$expected" ]] || { echo 'Flutter toolchain does not match frozen inputs' >&2; exit 1; }
 [[ -f "$source_root/waterfowl/pubspec.lock" ]] || { echo 'Workspace lockfile is missing' >&2; exit 1; }
 (cd "$source_root/waterfowl" && flutter pub get --enforce-lockfile)
-(cd "$source_root/waterfowl/apps/swan" && dart run tool/build_brand_assets.dart "$state/spec.json" "$source_root")

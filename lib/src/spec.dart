@@ -146,6 +146,7 @@ Json validateSpec(Json c) {
     'signingReference',
     'xcodeBuild',
     'iosComponentTargets',
+    'nsh',
   });
   for (final key in [
     'tenantId',
@@ -170,9 +171,62 @@ Json validateSpec(Json c) {
                   matches(commitSha, r'[0-9a-fA-F]{40}')),
     'invalid frozen version or source',
   );
-  for (final key in ['flutterVersion', 'versionName']) {
+  require(
+    matches(f['versionName'], r'[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}'),
+    'invalid frozen version',
+  );
+  final catalog = (c['assembly'] as Json?)?['catalog'] as Json?;
+  final isNsh = catalog != null &&
+      catalog['schemaVersion'] == 2 &&
+      catalog['runtime'] == 'nsh';
+  if (isNsh) {
+    require(f['flutterVersion'] == null, 'NSH freezes must not carry flutterVersion');
+    require(f['fvmrc'] == null, 'NSH freezes must not carry fvmrc');
+    final nsh = f['nsh'] as Json;
+    keys(nsh, {
+      'runtime',
+      'toolchain',
+      'lockfileDigest',
+      'lockfileInventory',
+      'catalogDigest',
+      'registrationDigest',
+      'localeFiles',
+      'workflow',
+    }, exact: true);
+    require(nsh['runtime'] == 'nsh', 'invalid NSH runtime');
+    require(matches(nsh['lockfileDigest'], shaPattern), 'invalid NSH lockfile digest');
+    require(matches(nsh['catalogDigest'], shaPattern), 'invalid NSH catalog digest');
+    require(matches(nsh['registrationDigest'], shaPattern), 'invalid NSH registration digest');
+    for (final group in ['lockfileInventory', 'localeFiles']) {
+      final values = nsh[group] as List;
+      final paths = values.map((v) => v['path'] as String).toList();
+      final sorted = paths.toSet().toList()..sort();
+      require(same(paths, sorted), 'invalid NSH file inventory');
+      for (final v in values) {
+        keys(v as Json, {'path', 'sha256'}, exact: true);
+        require(
+          matches(v['sha256'], shaPattern) || matches(v['sha256'], r'[0-9a-f]{64}'),
+          'invalid NSH file digest',
+        );
+      }
+    }
+    final workflow = nsh['workflow'] as Json;
+    keys(workflow, {
+      'repository',
+      'repositoryId',
+      'workflow',
+      'gitRef',
+      'approvedSha',
+    }, exact: true);
     require(
-      matches(f[key], r'[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}'),
+      workflow['repositoryId'] is int &&
+          (workflow['workflow'] as String).endsWith('.yml') &&
+          matches(workflow['approvedSha'], r'[0-9a-f]{40}'),
+      'invalid NSH workflow identity',
+    );
+  } else {
+    require(
+      matches(f['flutterVersion'], r'[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}'),
       'invalid frozen version',
     );
   }
@@ -352,21 +406,39 @@ void validateNative(Json c) {
     'invalid assembly revision',
   );
   final catalog = a['catalog'] as Json;
-  keys(catalog, {
-    'schemaVersion',
-    'sourceCommit',
-    'flutterVersion',
-    'lockfileDigest',
-    'presentations',
-  }, exact: true);
-  require(
-    catalog['schemaVersion'] == 1 &&
-        (readSourceRef(c, c['frozenInputs'] as Json) != null ||
-            catalog['sourceCommit'] == c['commitSha']) &&
-        catalog['flutterVersion'] == c['frozenInputs']['flutterVersion'] &&
-        matches(catalog['lockfileDigest'], shaPattern),
-    'native catalog source mismatch',
-  );
+  if (catalog['schemaVersion'] == 2 && catalog['runtime'] == 'nsh') {
+    keys(catalog, {
+      'schemaVersion',
+      'sourceCommit',
+      'runtime',
+      'toolchain',
+      'lockfileDigest',
+      'presentations',
+    }, exact: true);
+    require(
+      (readSourceRef(c, c['frozenInputs'] as Json) != null ||
+              catalog['sourceCommit'] == c['commitSha']) &&
+          matches(catalog['lockfileDigest'], shaPattern) &&
+          c['frozenInputs']['nsh'] != null,
+      'native NSH catalog source mismatch',
+    );
+  } else {
+    keys(catalog, {
+      'schemaVersion',
+      'sourceCommit',
+      'flutterVersion',
+      'lockfileDigest',
+      'presentations',
+    }, exact: true);
+    require(
+      catalog['schemaVersion'] == 1 &&
+          (readSourceRef(c, c['frozenInputs'] as Json) != null ||
+              catalog['sourceCommit'] == c['commitSha']) &&
+          catalog['flutterVersion'] == c['frozenInputs']['flutterVersion'] &&
+          matches(catalog['lockfileDigest'], shaPattern),
+      'native catalog source mismatch',
+    );
+  }
   require(
     hashJson(catalog) == a['catalogDigest'],
     'native catalog digest mismatch',
