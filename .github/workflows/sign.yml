@@ -32,8 +32,6 @@ jobs:
       HAWK_BASE_URL: ${{ secrets.HAWK_BASE_URL }}
       BUILDBOX_GITHUB_RUN_ID: ${{ github.run_id }}
     steps:
-      - name: Initialize isolated state directory
-        run: echo "BUILDBOX_STATE_DIR=$RUNNER_TEMP/buildbox/$BUILDBOX_RUN_ID" >>"$GITHUB_ENV"
       - name: Checkout buildbox
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -41,14 +39,10 @@ jobs:
           ref: ${{ inputs.tools_sha }}
           persist-credentials: false
 
-      - name: Setup trusted Dart toolchain
-        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+      - name: Set up Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
-          flutter-version: '3.47.4'
-          cache: false
-
-      - name: Resolve trusted Buildbox tools
-        run: dart pub get --enforce-lockfile
+          python-version: '3.13'
 
       - name: Setup signing Java
         if: inputs.platform == 'android'
@@ -62,9 +56,8 @@ jobs:
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'build-tools;35.0.0' >/dev/null
           echo "$ANDROID_HOME/build-tools/35.0.0" >>"$GITHUB_PATH"
-          curl --retry 5 --retry-all-errors --fail --silent --show-error --location --output "$RUNNER_TEMP/bundletool.jar" https://github.com/google/bundletool/releases/download/1.18.2/bundletool-all-1.18.2.jar
+          curl --fail --silent --show-error --location --output "$RUNNER_TEMP/bundletool.jar" https://github.com/google/bundletool/releases/download/1.18.2/bundletool-all-1.18.2.jar
           echo 'BUILDBOX_BUNDLETOOL_JAR='"$RUNNER_TEMP/bundletool.jar" >>"$GITHUB_ENV"
-          echo 'BUILDBOX_BUNDLETOOL_SHA256=378b5434cd1378bef6b2bc527b8c7f0ff2584b273830335bce54d6d0813c8584' >>"$GITHUB_ENV"
 
       - name: Restore sign inputs
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -78,20 +71,12 @@ jobs:
           name: unsigned-output-${{ github.run_id }}-${{ inputs.build_run_id }}
           path: ${{ runner.temp }}/buildbox/${{ inputs.build_run_id }}
 
-      - name: Exchange sign credential
+      - name: Sign and attest fixed artifacts
         env:
           HAWK_OIDC_AUDIENCE: ${{ secrets.HAWK_OIDC_AUDIENCE }}
-        run: scripts/exchange-stage sign
-
-      - name: Sign fixed artifacts
-        env:
           PLATFORM: ${{ inputs.platform }}
-        run: |
-          case "$PLATFORM" in
-            android) scripts/sign-android ;;
-            ios) scripts/dart-tool sign-ios ;;
-            *) exit 1 ;;
-          esac
+        working-directory: src
+        run: python -m buildbox sign "$PLATFORM"
 
       - name: Preserve signed outputs
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -100,6 +85,4 @@ jobs:
           path: |
             ${{ runner.temp }}/buildbox/${{ inputs.build_run_id }}/artifacts
             ${{ runner.temp }}/buildbox/${{ inputs.build_run_id }}/sign-proof.json
-            ${{ runner.temp }}/buildbox/${{ inputs.build_run_id }}/artifacts.json
           retention-days: 1
-

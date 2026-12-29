@@ -40,8 +40,6 @@ jobs:
       BUILDBOX_RUN_ID: ${{ inputs.build_run_id }}
       BUILDBOX_GITHUB_RUN_ID: ${{ github.run_id }}
     steps:
-      - name: Initialize isolated state directory
-        run: echo "BUILDBOX_STATE_DIR=$RUNNER_TEMP/buildbox/$BUILDBOX_RUN_ID" >>"$GITHUB_ENV"
       - name: Checkout buildbox
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -49,45 +47,10 @@ jobs:
           ref: ${{ inputs.tools_sha }}
           persist-credentials: false
 
-      - name: Setup trusted Dart toolchain
-        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+      - name: Set up Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
-          flutter-version: '3.47.4'
-          cache: false
-
-      - name: Resolve trusted Buildbox tools
-        run: dart pub get --enforce-lockfile
-
-      # Exchange before any artifact restore. A missing artifact must not block the callback.
-      - name: Exchange finalize credential
-        env:
-          HAWK_BASE_URL: ${{ secrets.HAWK_BASE_URL }}
-          HAWK_OIDC_AUDIENCE: ${{ secrets.HAWK_OIDC_AUDIENCE }}
-        run: scripts/exchange-stage finalize
-
-      - name: Report prepare failure
-        if: ${{ success() && inputs.prepare_result == 'failure' }}
-        shell: bash
-        env:
-          HAWK_BASE_URL: ${{ secrets.HAWK_BASE_URL }}
-          HAWK_OIDC_AUDIENCE: ${{ secrets.HAWK_OIDC_AUDIENCE }}
-          HAWK_CALLBACK_STAGE: finalize
-          FAILURE_REASON: ${{ inputs.failure_reason }}
-        run: |
-          reason="$FAILURE_REASON"
-          if [[ -z "$reason" ]]; then
-            reason='prepare failed before compile'
-          fi
-          scripts/report-result failed "$reason"
-
-      - name: Report cancellation
-        if: ${{ success() && (inputs.prepare_result == 'cancelled' || (inputs.prepare_result == 'success' && (inputs.compile_result == 'cancelled' || inputs.sign_result == 'cancelled'))) }}
-        shell: bash
-        env:
-          HAWK_BASE_URL: ${{ secrets.HAWK_BASE_URL }}
-          HAWK_OIDC_AUDIENCE: ${{ secrets.HAWK_OIDC_AUDIENCE }}
-          HAWK_CALLBACK_STAGE: finalize
-        run: scripts/report-result failed "Buildbox workflow was cancelled in GitHub run $BUILDBOX_GITHUB_RUN_ID"
+          python-version: '3.13'
 
       - name: Restore sign inputs
         if: ${{ success() && inputs.prepare_result == 'success' && inputs.compile_result == 'success' && inputs.sign_result != 'cancelled' }}
@@ -103,62 +66,14 @@ jobs:
           name: signed-output-${{ github.run_id }}-${{ inputs.build_run_id }}
           path: ${{ runner.temp }}/buildbox/${{ inputs.build_run_id }}
 
-      - name: Report running
-        if: ${{ success() && inputs.prepare_result == 'success' && inputs.compile_result != 'cancelled' && inputs.sign_result != 'cancelled' }}
+      - name: Upload and report terminal result
+        if: ${{ always() }}
         env:
           HAWK_BASE_URL: ${{ secrets.HAWK_BASE_URL }}
           HAWK_OIDC_AUDIENCE: ${{ secrets.HAWK_OIDC_AUDIENCE }}
-          HAWK_CALLBACK_STAGE: finalize
-        run: scripts/report-result running
-
-      - name: Request upload authorization
-        if: ${{ success() && inputs.sign_result == 'success' }}
-        env:
-          HAWK_BASE_URL: ${{ secrets.HAWK_BASE_URL }}
-          HAWK_OIDC_AUDIENCE: ${{ secrets.HAWK_OIDC_AUDIENCE }}
-        run: scripts/request-upload
-
-      - name: Upload signed artifacts
-        if: ${{ success() && inputs.sign_result == 'success' }}
-        env:
-          HAWK_BASE_URL: ${{ secrets.HAWK_BASE_URL }}
-          HAWK_OIDC_AUDIENCE: ${{ secrets.HAWK_OIDC_AUDIENCE }}
-        run: scripts/upload-oss
-
-      - name: Refresh finalize receipt credential after upload
-        if: ${{ success() && inputs.sign_result == 'success' }}
-        env:
-          HAWK_BASE_URL: ${{ secrets.HAWK_BASE_URL }}
-          HAWK_OIDC_AUDIENCE: ${{ secrets.HAWK_OIDC_AUDIENCE }}
-        run: scripts/exchange-stage finalize
-
-      - name: Report success
-        if: ${{ success() && inputs.sign_result == 'success' }}
-        env:
-          HAWK_BASE_URL: ${{ secrets.HAWK_BASE_URL }}
-          HAWK_OIDC_AUDIENCE: ${{ secrets.HAWK_OIDC_AUDIENCE }}
-          HAWK_CALLBACK_STAGE: finalize
-        run: scripts/report-result succeeded
-
-      - name: Refresh finalize credential before failure report
-        if: ${{ inputs.prepare_result == 'success' && inputs.compile_result != 'cancelled' && inputs.sign_result != 'cancelled' && (failure() || inputs.sign_result != 'success') }}
-        env:
-          HAWK_BASE_URL: ${{ secrets.HAWK_BASE_URL }}
-          HAWK_OIDC_AUDIENCE: ${{ secrets.HAWK_OIDC_AUDIENCE }}
-        run: scripts/exchange-stage finalize || true
-
-      - name: Report workflow failure
-        if: ${{ inputs.prepare_result == 'success' && inputs.compile_result != 'cancelled' && inputs.sign_result != 'cancelled' && (failure() || inputs.sign_result != 'success') }}
-        shell: bash
-        env:
-          HAWK_BASE_URL: ${{ secrets.HAWK_BASE_URL }}
-          HAWK_OIDC_AUDIENCE: ${{ secrets.HAWK_OIDC_AUDIENCE }}
-          HAWK_CALLBACK_STAGE: finalize
-        run: |
-          if [[ "${{ inputs.sign_result }}" == "success" ]]; then
-            scripts/report-result failed "Buildbox workflow failed in GitHub run $BUILDBOX_GITHUB_RUN_ID"
-          elif [[ "${{ inputs.compile_result }}" != "success" ]]; then
-            scripts/report-result failed "compile failed before signing"
-          else
-            scripts/report-result failed "signing failed"
-          fi
+          PREPARE_RESULT: ${{ inputs.prepare_result }}
+          COMPILE_RESULT: ${{ inputs.compile_result }}
+          SIGN_RESULT: ${{ inputs.sign_result }}
+          FAILURE_REASON: ${{ inputs.failure_reason }}
+        working-directory: src
+        run: python -m buildbox finalize

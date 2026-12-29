@@ -2,7 +2,7 @@ name: Validate signing material
 
 # Material validation only. This workflow does not compile or sign an app.
 # The private caller supplies validation_id, dispatch_proof, hawk_base_url,
-# and the full commit SHA that contains scripts/signing_validation. The job
+# and the full commit SHA that contains the Buildbox Python package. The job
 # exchanges one validation token, reads one authorized envelope, and posts the
 # public result. A compile or sign token is not accepted.
 on:
@@ -55,22 +55,10 @@ jobs:
           ref: ${{ inputs.validator_sha }}
           persist-credentials: false
 
-      - name: Setup trusted Dart toolchain
-        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+      - name: Set up Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
-          flutter-version: '3.47.4'
-          cache: false
-
-      - name: Resolve trusted Buildbox tools
-        run: dart pub get --enforce-lockfile
-
-      - name: Require the signing validator in this checkout
-        shell: bash
-        run: |
-          set -euo pipefail
-          test -f lib/src/material_validation.dart
-          test -f scripts/signing_validation/exchange-validation
-          test -f scripts/signing_validation/validate-material
+          python-version: '3.13'
 
       - name: Setup Android keytool
         uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
@@ -78,12 +66,8 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Exchange validation credential
+      - name: Validate authorized material and report
         env:
           HAWK_OIDC_AUDIENCE: ${{ secrets.HAWK_OIDC_AUDIENCE }}
-        shell: bash
-        run: scripts/signing_validation/exchange-validation
-
-      - name: Run signing validator
-        shell: bash
-        run: scripts/signing_validation/validate-material
+        working-directory: src
+        run: python -m buildbox validate-material

@@ -3,7 +3,7 @@ name: Validate material caller
 # Fixed private caller. The only inputs are a validation id, a dispatch proof,
 # and the Hawk base URL. Material and passwords are never workflow inputs.
 # The reusable workflow SHA and validator_sha name the commit that contains
-# scripts/signing_validation. They stay equal and move together.
+# the Buildbox Python package. They stay equal and move together.
 on:
   workflow_dispatch:
     inputs:

@@ -55,11 +55,11 @@ jobs:
       contents: read
       id-token: write
     outputs:
-      checkout_repository: ${{ steps.spec.outputs.checkout_repository }}
-      commit_sha: ${{ steps.spec.outputs.commit_sha }}
-      flutter_version: ${{ steps.flutter.outputs.flutter_version }}
-      platform: ${{ steps.platform.outputs.platform }}
-      failure_reason: ${{ steps.failure.outputs.reason }}
+      checkout_repository: ${{ steps.matrix.outputs.checkout_repository }}
+      commit_sha: ${{ steps.matrix.outputs.commit_sha }}
+      flutter_version: ${{ steps.matrix.outputs.flutter_version }}
+      platform: ${{ steps.matrix.outputs.platform }}
+      failure_reason: ${{ steps.matrix.outcome == 'failure' && 'prepare failed before compile' || '' }}
       has_android: ${{ steps.matrix.outputs.has_android }}
       has_ios: ${{ steps.matrix.outputs.has_ios }}
       android_matrix: ${{ steps.matrix.outputs.android_matrix }}
@@ -71,8 +71,6 @@ jobs:
       BUILDBOX_RUN_ID: ${{ inputs.build_run_id }}
       BUILDBOX_GITHUB_RUN_ID: ${{ github.run_id }}
     steps:
-      - name: Initialize isolated state directory
-        run: echo "BUILDBOX_STATE_DIR=$RUNNER_TEMP/buildbox/$BUILDBOX_RUN_ID" >>"$GITHUB_ENV"
       - name: Checkout buildbox
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -80,38 +78,17 @@ jobs:
           ref: ${{ inputs.tools_sha }}
           persist-credentials: false
 
-      - name: Setup trusted Dart toolchain
-        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+      - name: Set up Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
-          flutter-version: '3.47.4'
-          cache: false
+          python-version: '3.13'
 
-      - name: Resolve trusted Buildbox tools
-        run: dart pub get --enforce-lockfile
-
-      - name: Exchange prepare credential
-        env:
-          HAWK_BASE_URL: ${{ secrets.HAWK_BASE_URL }}
-          HAWK_OIDC_AUDIENCE: ${{ secrets.HAWK_OIDC_AUDIENCE }}
-        run: scripts/exchange-stage prepare
-
-      - name: Load build spec
-        id: spec
-        env:
-          HAWK_BASE_URL: ${{ secrets.HAWK_BASE_URL }}
-        run: scripts/load-build-spec "$BUILDBOX_RUN_ID"
-
-      - name: Read frozen platform and source scope
+      - name: Resolve allowed source
         id: platform
         env:
           ALLOWED_SOURCE: ${{ vars.AVIARY_SOURCE_REPOSITORY || 'boxliy/aviary' }}
-          SOURCE: ${{ steps.spec.outputs.checkout_repository }}
-        run: |
-          test -n "$ALLOWED_SOURCE" && test "$SOURCE" = "$ALLOWED_SOURCE"
-          platform=$(jq -er '.config.platform | select(. == "android" or . == "ios")' "$BUILDBOX_STATE_DIR/spec.json")
-          echo "platform=$platform" >>"$GITHUB_OUTPUT"
-          echo "owner=${SOURCE%%/*}" >>"$GITHUB_OUTPUT"
-          echo "repository=${SOURCE#*/}" >>"$GITHUB_OUTPUT"
+        working-directory: src
+        run: python -m buildbox repository
 
       - name: Mint short-lived source read credential
         id: source-token
@@ -124,26 +101,17 @@ jobs:
           repositories: ${{ steps.platform.outputs.repository }}
           permission-contents: read
 
-      - name: Fetch source for sourceRef
+      - name: Prepare frozen source and stage inputs
+        id: matrix
         env:
           SOURCE_REPO_TOKEN: ${{ steps.source-token.outputs.token }}
           BUILDBOX_SOURCE_TOKEN: ${{ secrets.BUILDBOX_SOURCE_TOKEN }}
-          BUILDBOX_CHECKOUT_REPOSITORY: ${{ steps.spec.outputs.checkout_repository }}
-        run: scripts/checkout-source "$GITHUB_WORKSPACE/aviary-source" "${{ steps.spec.outputs.source_ref }}"
-
-      - name: Resolve runtime toolchain from source
-        id: runtime
-        run: |
-          runtime=$(jq -er '.config.assembly.catalog.runtime // "flutter"' "$BUILDBOX_STATE_DIR/spec.json")
-          echo "runtime=$runtime" >>"$GITHUB_OUTPUT"
-          if [[ "$runtime" == "nsh" ]]; then
-            scripts/resolve-runtime-toolchain "$GITHUB_WORKSPACE/aviary-source" "$BUILDBOX_STATE_DIR/spec.json"
-          else
-            scripts/resolve-flutter-version "$GITHUB_WORKSPACE/aviary-source" "$BUILDBOX_STATE_DIR/spec.json"
-          fi
-
-      - name: Preserve source permissions and Git object identity
-        run: tar -cf "$RUNNER_TEMP/source.tar" -C "$GITHUB_WORKSPACE" aviary-source
+          HAWK_BASE_URL: ${{ secrets.HAWK_BASE_URL }}
+          HAWK_OIDC_AUDIENCE: ${{ secrets.HAWK_OIDC_AUDIENCE }}
+          ALLOWED_SOURCE: ${{ vars.AVIARY_SOURCE_REPOSITORY || 'boxliy/aviary' }}
+          BUILD_RUN_IDS: ${{ inputs.build_run_ids }}
+        working-directory: src
+        run: python -m buildbox prepare
 
       - name: Preserve source in private artifact transport
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -153,15 +121,6 @@ jobs:
           include-hidden-files: true
           retention-days: 1
           if-no-files-found: error
-
-      - name: Prepare chunk runs
-        id: matrix
-        env:
-          HAWK_BASE_URL: ${{ secrets.HAWK_BASE_URL }}
-          HAWK_OIDC_AUDIENCE: ${{ secrets.HAWK_OIDC_AUDIENCE }}
-          ALLOWED_SOURCE: ${{ vars.AVIARY_SOURCE_REPOSITORY || 'boxliy/aviary' }}
-          BUILD_RUN_IDS: ${{ inputs.build_run_ids }}
-        run: scripts/prepare-chunk
 
       - name: Preserve compile inputs
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -180,17 +139,3 @@ jobs:
           include-hidden-files: true
           retention-days: 1
           if-no-files-found: error
-
-      # The reason is a job output. A later runner cannot read this job's temp directory.
-      - name: Record prepare failure
-        id: failure
-        if: ${{ failure() }}
-        shell: bash
-        run: |
-          if [[ "${{ steps.spec.outcome }}" == "failure" ]]; then
-            reason='prepare could not load the frozen build spec'
-          else
-            reason='prepare failed before compile'
-          fi
-          printf 'reason=%s\n' "$reason" >>"$GITHUB_OUTPUT"
-
