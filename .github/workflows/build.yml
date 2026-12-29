@@ -40,18 +40,24 @@ jobs:
       requested_matrix: ${{ steps.requested.outputs.requested_matrix }}
     steps:
       - name: Checkout buildbox
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        uses: actions/checkout@v7
         with:
           repository: boxliy/buildbox
-          ref: 8eba58afac55bc2108078c8d1f7427af4f71a828
+          ref: e81a9f9de79e19efc5aa11fe0c2ccc9531dfa4be
           persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
 
       - name: Resolve requested chunk runs
         id: requested
         env:
           BUILDBOX_RUN_ID: ${{ inputs.build_run_id }}
           BUILD_RUN_IDS: ${{ inputs.build_run_ids }}
-        run: scripts/requested-runs
+        working-directory: src
+        run: python -m buildbox requested-runs
 
   prepare:
     needs: [chunk]
@@ -59,11 +65,11 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    uses: boxliy/buildbox/.github/workflows/prepare.yml@8eba58afac55bc2108078c8d1f7427af4f71a828
+    uses: boxliy/buildbox/.github/workflows/prepare.yml@e81a9f9de79e19efc5aa11fe0c2ccc9531dfa4be
     with:
       build_run_id: ${{ inputs.build_run_id }}
       build_run_ids: ${{ inputs.build_run_ids }}
-      tools_sha: 8eba58afac55bc2108078c8d1f7427af4f71a828
+      tools_sha: e81a9f9de79e19efc5aa11fe0c2ccc9531dfa4be
     secrets:
       HAWK_BASE_URL: ${{ secrets.HAWK_BASE_URL }}
       HAWK_OIDC_AUDIENCE: ${{ secrets.HAWK_OIDC_AUDIENCE }}
@@ -86,23 +92,26 @@ jobs:
     permissions:
       contents: read
     steps:
-      - name: Initialize isolated compile state
-        run: echo "BUILDBOX_STATE_DIR=$RUNNER_TEMP/buildbox/${{ matrix.item.build_run_id }}" >>"$GITHUB_ENV"
       - name: Checkout buildbox
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        uses: actions/checkout@v7
         with:
           repository: boxliy/buildbox
-          ref: 8eba58afac55bc2108078c8d1f7427af4f71a828
+          ref: e81a9f9de79e19efc5aa11fe0c2ccc9531dfa4be
           persist-credentials: false
 
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+
       - name: Restore compile inputs
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        uses: actions/download-artifact@v8
         with:
           name: compile-input-${{ github.run_id }}
           path: ${{ runner.temp }}/buildbox
 
       - name: Restore frozen source without a repository credential
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        uses: actions/download-artifact@v8
         with:
           name: source-${{ github.run_id }}
           path: ${{ runner.temp }}/source-input
@@ -111,53 +120,21 @@ jobs:
         run: tar -xf "$RUNNER_TEMP/source-input/source.tar" -C "$GITHUB_WORKSPACE"
 
       - name: Setup Java
-        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "17"
 
       - name: Setup Flutter
         if: ${{ matrix.item.runtime != 'nsh' }}
-        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        uses: subosito/flutter-action@v2
         with:
           flutter-version: ${{ matrix.item.toolchain_version }}
           cache: true
 
-      - name: Setup pinned Rust toolchain
-        if: ${{ matrix.item.runtime == 'nsh' }}
-        run: |
-          set -euo pipefail
-          rust=$(jq -er .rust.version aviary-source/waterfowl/toolchain.lock.json)
-          if ! command -v cargo >/dev/null; then
-            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain "$rust" --profile minimal
-            echo "$HOME/.cargo/bin" >>"$GITHUB_PATH"
-            export PATH="$HOME/.cargo/bin:$PATH"
-          fi
-          rustup toolchain install "$rust" --profile minimal
-          rustup default "$rust"
-
-      - name: Verify frozen source inputs
-        if: ${{ matrix.item.runtime == 'nsh' }}
-        env:
-          BUILDBOX_SOURCE_ROOT: ${{ github.workspace }}/aviary-source
-        run: scripts/verify-frozen-source.sh
-
-      - name: Install pinned NSH toolchain
-        if: ${{ matrix.item.runtime == 'nsh' }}
-        env:
-          EXPECTED_NSH: ${{ matrix.item.toolchain_version }}
-        run: |
-          set -euo pipefail
-          prefix="$RUNNER_TEMP/nsh-toolchain"
-          install_line=$("$GITHUB_WORKSPACE/scripts/install-pinned-nsh.sh" "$GITHUB_WORKSPACE/aviary-source" "$prefix")
-          eval "$install_line"
-          actual=$("$NSH_BIN" --version | awk '{print $2}' | tr -d '()')
-          [[ "$actual" == "$EXPECTED_NSH" ]] || { echo "NSH toolchain mismatch (expected $EXPECTED_NSH)" >&2; exit 1; }
-          echo "NSH_BIN=$NSH_BIN" >>"$GITHUB_ENV"
-
       - name: Cache Android build dependencies
         if: ${{ matrix.item.runtime != 'nsh' }}
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        uses: actions/cache@v6
         with:
           path: |
             ~/.pub-cache
@@ -167,7 +144,7 @@ jobs:
 
       - name: Cache NSH offline cargo inputs
         if: ${{ matrix.item.runtime == 'nsh' }}
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
@@ -175,29 +152,12 @@ jobs:
           key: nsh-android-${{ runner.os }}-${{ matrix.item.toolchain_version }}-${{ hashFiles('aviary-source/waterfowl/Cargo.lock') }}
 
 
-      - name: Hydrate frozen Cargo dependencies
-        if: ${{ matrix.item.runtime == 'nsh' }}
-        run: |
-          set -euo pipefail
-          (cd aviary-source/waterfowl && CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-2} cargo fetch --locked)
-          (cd aviary-source/waterfowl/apps/swan/native/ios/embed-runtime && CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-2} cargo fetch --locked)
-
-      - name: Verify offline compile assembly
-        if: ${{ matrix.item.runtime == 'nsh' }}
-        env:
-          BUILDBOX_SOURCE_ROOT: ${{ github.workspace }}/aviary-source
-        run: scripts/verify-compile-assembly.sh
-
-      - name: Resolve trusted Buildbox tools
-        run: dart pub get --enforce-lockfile
-
       - name: Compile unsigned artifacts
-        env:
-          NSH_BIN: ${{ env.NSH_BIN }}
-        run: scripts/build-android
+        working-directory: src
+        run: python -m buildbox build android
 
       - name: Preserve unsigned outputs
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@v7
         with:
           name: unsigned-output-${{ github.run_id }}-${{ matrix.item.build_run_id }}
           path: |
@@ -222,23 +182,26 @@ jobs:
     permissions:
       contents: read
     steps:
-      - name: Initialize isolated compile state
-        run: echo "BUILDBOX_STATE_DIR=$RUNNER_TEMP/buildbox/${{ matrix.item.build_run_id }}" >>"$GITHUB_ENV"
       - name: Checkout buildbox
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        uses: actions/checkout@v7
         with:
           repository: boxliy/buildbox
-          ref: 8eba58afac55bc2108078c8d1f7427af4f71a828
+          ref: e81a9f9de79e19efc5aa11fe0c2ccc9531dfa4be
           persist-credentials: false
 
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+
       - name: Restore compile inputs
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        uses: actions/download-artifact@v8
         with:
           name: compile-input-${{ github.run_id }}
           path: ${{ runner.temp }}/buildbox
 
       - name: Restore frozen source without a repository credential
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        uses: actions/download-artifact@v8
         with:
           name: source-${{ github.run_id }}
           path: ${{ runner.temp }}/source-input
@@ -248,45 +211,14 @@ jobs:
 
       - name: Setup Flutter
         if: ${{ matrix.item.runtime != 'nsh' }}
-        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        uses: subosito/flutter-action@v2
         with:
           flutter-version: ${{ matrix.item.toolchain_version }}
           cache: true
 
-      - name: Setup pinned Rust toolchain
-        if: ${{ matrix.item.runtime == 'nsh' }}
-        run: |
-          set -euo pipefail
-          rust=$(jq -er .rust.version aviary-source/waterfowl/toolchain.lock.json)
-          if ! command -v cargo >/dev/null; then
-            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain "$rust" --profile minimal
-            echo "$HOME/.cargo/bin" >>"$GITHUB_PATH"
-            export PATH="$HOME/.cargo/bin:$PATH"
-          fi
-          rustup toolchain install "$rust" --profile minimal
-          rustup default "$rust"
-
-      - name: Verify frozen source inputs
-        if: ${{ matrix.item.runtime == 'nsh' }}
-        env:
-          BUILDBOX_SOURCE_ROOT: ${{ github.workspace }}/aviary-source
-        run: scripts/verify-frozen-source.sh
-
-      - name: Install pinned NSH toolchain
-        if: ${{ matrix.item.runtime == 'nsh' }}
-        env:
-          EXPECTED_NSH: ${{ matrix.item.toolchain_version }}
-        run: |
-          set -euo pipefail
-          prefix="$RUNNER_TEMP/nsh-toolchain"
-          install_line=$("$GITHUB_WORKSPACE/scripts/install-pinned-nsh.sh" "$GITHUB_WORKSPACE/aviary-source" "$prefix")
-          eval "$install_line"
-          actual=$("$NSH_BIN" --version | awk '{print $2}' | tr -d '()')
-          [[ "$actual" == "$EXPECTED_NSH" ]] || { echo "NSH toolchain mismatch (expected $EXPECTED_NSH)" >&2; exit 1; }
-          echo "NSH_BIN=$NSH_BIN" >>"$GITHUB_ENV"
-
       - name: Cache iOS build dependencies
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        if: ${{ matrix.item.runtime != 'nsh' }}
+        uses: actions/cache@v6
         with:
           path: |
             ~/.pub-cache
@@ -295,7 +227,7 @@ jobs:
 
       - name: Cache NSH offline cargo inputs
         if: ${{ matrix.item.runtime == 'nsh' }}
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
@@ -303,27 +235,12 @@ jobs:
           key: nsh-ios-${{ runner.os }}-${{ matrix.item.toolchain_version }}-${{ hashFiles('aviary-source/waterfowl/Cargo.lock') }}
 
 
-      - name: Hydrate frozen Cargo dependencies
-        if: ${{ matrix.item.runtime == 'nsh' }}
-        run: |
-          set -euo pipefail
-          (cd aviary-source/waterfowl && CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-2} cargo fetch --locked)
-          (cd aviary-source/waterfowl/apps/swan/native/ios/embed-runtime && CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-2} cargo fetch --locked)
-
-      - name: Verify offline compile assembly
-        if: ${{ matrix.item.runtime == 'nsh' }}
-        env:
-          BUILDBOX_SOURCE_ROOT: ${{ github.workspace }}/aviary-source
-        run: scripts/verify-compile-assembly.sh
-
-      - name: Resolve trusted Buildbox tools
-        run: dart pub get --enforce-lockfile
-
       - name: Compile unsigned artifacts
-        run: scripts/build-ios
+        working-directory: src
+        run: python -m buildbox build ios
 
       - name: Preserve unsigned outputs
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@v7
         with:
           name: unsigned-output-${{ github.run_id }}-${{ matrix.item.build_run_id }}
           path: |
@@ -343,11 +260,11 @@ jobs:
       max-parallel: 4
       matrix:
         item: ${{ fromJson(needs.prepare.outputs.android_matrix || '[]') }}
-    uses: boxliy/buildbox/.github/workflows/sign.yml@8eba58afac55bc2108078c8d1f7427af4f71a828
+    uses: boxliy/buildbox/.github/workflows/sign.yml@e81a9f9de79e19efc5aa11fe0c2ccc9531dfa4be
     with:
       build_run_id: ${{ matrix.item.build_run_id }}
       platform: android
-      tools_sha: 8eba58afac55bc2108078c8d1f7427af4f71a828
+      tools_sha: e81a9f9de79e19efc5aa11fe0c2ccc9531dfa4be
     secrets:
       HAWK_BASE_URL: ${{ secrets.HAWK_BASE_URL }}
       HAWK_OIDC_AUDIENCE: ${{ secrets.HAWK_OIDC_AUDIENCE }}
@@ -363,11 +280,11 @@ jobs:
       max-parallel: 2
       matrix:
         item: ${{ fromJson(needs.prepare.outputs.ios_matrix || '[]') }}
-    uses: boxliy/buildbox/.github/workflows/sign.yml@8eba58afac55bc2108078c8d1f7427af4f71a828
+    uses: boxliy/buildbox/.github/workflows/sign.yml@e81a9f9de79e19efc5aa11fe0c2ccc9531dfa4be
     with:
       build_run_id: ${{ matrix.item.build_run_id }}
       platform: ios
-      tools_sha: 8eba58afac55bc2108078c8d1f7427af4f71a828
+      tools_sha: e81a9f9de79e19efc5aa11fe0c2ccc9531dfa4be
     secrets:
       HAWK_BASE_URL: ${{ secrets.HAWK_BASE_URL }}
       HAWK_OIDC_AUDIENCE: ${{ secrets.HAWK_OIDC_AUDIENCE }}
@@ -383,10 +300,10 @@ jobs:
       max-parallel: 4
       matrix:
         item: ${{ fromJson(needs.prepare.outputs.android_matrix || '[]') }}
-    uses: boxliy/buildbox/.github/workflows/finalize.yml@8eba58afac55bc2108078c8d1f7427af4f71a828
+    uses: boxliy/buildbox/.github/workflows/finalize.yml@e81a9f9de79e19efc5aa11fe0c2ccc9531dfa4be
     with:
       build_run_id: ${{ matrix.item.build_run_id }}
-      tools_sha: 8eba58afac55bc2108078c8d1f7427af4f71a828
+      tools_sha: e81a9f9de79e19efc5aa11fe0c2ccc9531dfa4be
       prepare_result: ${{ needs.prepare.result }}
       compile_result: ${{ needs.compile.result == 'cancelled' && 'cancelled' || 'success' }}
       sign_result: ${{ needs.sign.result == 'cancelled' && 'cancelled' || 'success' }}
@@ -405,10 +322,10 @@ jobs:
       max-parallel: 4
       matrix:
         item: ${{ fromJson(needs.prepare.outputs.failed_matrix || '[]') }}
-    uses: boxliy/buildbox/.github/workflows/finalize.yml@8eba58afac55bc2108078c8d1f7427af4f71a828
+    uses: boxliy/buildbox/.github/workflows/finalize.yml@e81a9f9de79e19efc5aa11fe0c2ccc9531dfa4be
     with:
       build_run_id: ${{ matrix.item.build_run_id }}
-      tools_sha: 8eba58afac55bc2108078c8d1f7427af4f71a828
+      tools_sha: e81a9f9de79e19efc5aa11fe0c2ccc9531dfa4be
       prepare_result: failure
       compile_result: skipped
       sign_result: skipped
@@ -428,10 +345,10 @@ jobs:
       max-parallel: 2
       matrix:
         item: ${{ fromJson(needs.prepare.outputs.ios_matrix || '[]') }}
-    uses: boxliy/buildbox/.github/workflows/finalize.yml@8eba58afac55bc2108078c8d1f7427af4f71a828
+    uses: boxliy/buildbox/.github/workflows/finalize.yml@e81a9f9de79e19efc5aa11fe0c2ccc9531dfa4be
     with:
       build_run_id: ${{ matrix.item.build_run_id }}
-      tools_sha: 8eba58afac55bc2108078c8d1f7427af4f71a828
+      tools_sha: e81a9f9de79e19efc5aa11fe0c2ccc9531dfa4be
       prepare_result: ${{ needs.prepare.result }}
       compile_result: ${{ needs.compile-ios.result == 'cancelled' && 'cancelled' || 'success' }}
       sign_result: ${{ needs.sign-ios.result == 'cancelled' && 'cancelled' || 'success' }}
@@ -450,10 +367,10 @@ jobs:
       max-parallel: 4
       matrix:
         item: ${{ fromJson(needs.chunk.outputs.requested_matrix || '[]') }}
-    uses: boxliy/buildbox/.github/workflows/finalize.yml@8eba58afac55bc2108078c8d1f7427af4f71a828
+    uses: boxliy/buildbox/.github/workflows/finalize.yml@e81a9f9de79e19efc5aa11fe0c2ccc9531dfa4be
     with:
       build_run_id: ${{ matrix.item.build_run_id }}
-      tools_sha: 8eba58afac55bc2108078c8d1f7427af4f71a828
+      tools_sha: e81a9f9de79e19efc5aa11fe0c2ccc9531dfa4be
       prepare_result: ${{ needs.prepare.result }}
       compile_result: skipped
       sign_result: skipped

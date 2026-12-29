@@ -83,32 +83,12 @@ claim a new attempt. A crash between the commit and POST can therefore produce
 a failed attempt, never a second ambiguous dispatch.
 
 
-## Resolved App configuration integration pins
+## Python executor pin rotation
 
-The example caller pins prepare/sign/finalize to
-`c60a3b437cba672e38a253f39650fe5c063c5da1`; those workflows and compile check out
-scripts at `9056c1d28c091402960831cb7ef22e338731824c`. The independent material
-validator pins both its reusable workflow and validator_sha to `c60a3b437cba672e38a253f39650fe5c063c5da1`; those values must match. These public reusable
-SHAs are not an approved private caller SHA. The private caller's operator must
-record its resulting exact commit in Hawk before authorized product execution.
-These script pins include Build Spec v2 `appConfiguration` validation and Android
-startup without HOME. Older script pins do not execute that resolved contract.
-No real product workflow is dispatched as part of fixture acceptance.
-
-## Bundled Home seed pin rotation
-
-Build Spec v2 accepts both the historical three-key `appConfiguration.shell`
-and the four-key shell with `home`. Prepare and compile must both use a Buildbox
-revision that accepts the four-key shell before Hawk starts emitting it.
-
-1. Merge the Buildbox code PR and record its merged commit SHA as
-   `<NEW_BUILDBOX_SHA>`.
-2. In a follow-up Buildbox PR, set the `ref`, reusable workflow `uses`, and
-   `tools_sha` pins in `.github/workflows/build.yml` to
-   `<NEW_BUILDBOX_SHA>`.
-3. Apply the same pins to the operator's private caller `build.yml` and record
-   the resulting private caller commit SHA as `<PRIVATE_CALLER_SHA>`.
-4. Update Hawk's `HAWK_BUILDBOX_*` settings and
-   `HAWK_BUILDBOX_OIDC_TRUST_JSON` with `<PRIVATE_CALLER_SHA>` as the approved
-   caller commit and `<NEW_BUILDBOX_SHA>` as the reusable workflow pin before
-   deploying Hawk changes that emit `appConfiguration.shell.home`.
+The caller's reusable workflow references, checkout `ref`, `tools_sha` and
+`validator_sha` name the immutable commit containing the Python CLI and reusable
+workflow files. Update those references together after changing either one.
+Verify the pinned bytes against the reviewed source before approving the caller.
+The private caller commit is a separate identity. Record both SHA values in Hawk
+before dispatch. Ensure the bundle consumer accepts `sourceCommit` in schema v1
+or use `config.artifactPackaging: raw` until the consumer is ready.

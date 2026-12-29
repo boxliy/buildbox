@@ -1,4 +1,8 @@
 
 
-.dart_tool/
+__pycache__/
+*.egg-info/
+.venv/
+build/
+dist/
 .worktrees/
