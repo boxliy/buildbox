@@ -33,20 +33,20 @@ jobs:
       BUILDBOX_GITHUB_RUN_ID: ${{ github.run_id }}
     steps:
       - name: Checkout buildbox
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        uses: actions/checkout@v7
         with:
           repository: boxliy/buildbox
           ref: ${{ inputs.tools_sha }}
           persist-credentials: false
 
       - name: Set up Python
-        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        uses: actions/setup-python@v7
         with:
           python-version: '3.13'
 
       - name: Setup signing Java
         if: inputs.platform == 'android'
-        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '17'
@@ -60,13 +60,13 @@ jobs:
           echo 'BUILDBOX_BUNDLETOOL_JAR='"$RUNNER_TEMP/bundletool.jar" >>"$GITHUB_ENV"
 
       - name: Restore sign inputs
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        uses: actions/download-artifact@v8
         with:
           name: sign-input-${{ github.run_id }}
           path: ${{ runner.temp }}/buildbox
 
       - name: Restore unsigned outputs
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        uses: actions/download-artifact@v8
         with:
           name: unsigned-output-${{ github.run_id }}-${{ inputs.build_run_id }}
           path: ${{ runner.temp }}/buildbox/${{ inputs.build_run_id }}
@@ -79,7 +79,7 @@ jobs:
         run: python -m buildbox sign "$PLATFORM"
 
       - name: Preserve signed outputs
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@v7
         with:
           name: signed-output-${{ github.run_id }}-${{ inputs.build_run_id }}
           path: |

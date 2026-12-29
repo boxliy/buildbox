@@ -72,14 +72,14 @@ jobs:
       BUILDBOX_GITHUB_RUN_ID: ${{ github.run_id }}
     steps:
       - name: Checkout buildbox
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        uses: actions/checkout@v7
         with:
           repository: boxliy/buildbox
           ref: ${{ inputs.tools_sha }}
           persist-credentials: false
 
       - name: Set up Python
-        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        uses: actions/setup-python@v7
         with:
           python-version: '3.13'
 
@@ -93,7 +93,7 @@ jobs:
       - name: Mint short-lived source read credential
         id: source-token
         if: ${{ vars.AVIARY_SOURCE_APP_ID != '' }}
-        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3
+        uses: actions/create-github-app-token@v3
         with:
           app-id: ${{ vars.AVIARY_SOURCE_APP_ID }}
           private-key: ${{ secrets.AVIARY_SOURCE_APP_PRIVATE_KEY }}
@@ -114,7 +114,7 @@ jobs:
         run: python -m buildbox prepare
 
       - name: Preserve source in private artifact transport
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@v7
         with:
           name: source-${{ github.run_id }}
           path: ${{ runner.temp }}/source.tar
@@ -123,7 +123,7 @@ jobs:
           if-no-files-found: error
 
       - name: Preserve compile inputs
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@v7
         with:
           name: compile-input-${{ github.run_id }}
           path: ${{ runner.temp }}/compile-input
@@ -132,7 +132,7 @@ jobs:
           if-no-files-found: error
 
       - name: Preserve sign inputs
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@v7
         with:
           name: sign-input-${{ github.run_id }}
           path: ${{ runner.temp }}/sign-input
