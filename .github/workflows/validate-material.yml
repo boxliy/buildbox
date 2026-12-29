@@ -29,10 +29,10 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    uses: boxliy/buildbox/.github/workflows/validate-signing-material.yml@340aab923c343fda96966a8734f76395abddf284
+    uses: boxliy/buildbox/.github/workflows/validate-signing-material.yml@6426f6e6581955ccbb742b90ade5c39256bb22c7
     secrets:
       HAWK_OIDC_AUDIENCE: ${{ secrets.HAWK_OIDC_AUDIENCE }}
     with:
       validation_id: ${{ inputs.validation_id }}
       hawk_base_url: ${{ inputs.hawk_base_url }}
-      validator_sha: 340aab923c343fda96966a8734f76395abddf284
+      validator_sha: 6426f6e6581955ccbb742b90ade5c39256bb22c7
