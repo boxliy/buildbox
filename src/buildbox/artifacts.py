@@ -85,7 +85,7 @@ def multipart(client, stream, body):
     size = int(os.getenv("BUILDBOX_MULTIPART_PART_SIZE_BYTES", 16 * MIB))
     require(8 * MIB <= size <= 16 * MIB, "invalid part size")
     response = client.call(MULTIPART + "init", dict(body, partSize=size))
-    scope = dict(target=body["target"], uploadId=response["uploadId"])
+    scope = dict(target=body["target"], uploadId=response["uploadId"], contentType=body["contentType"])
     require(scope["uploadId"], "missing upload id")
     try:
         size = response["partSize"]

@@ -42,7 +42,7 @@ def validity(start, end):
     require(end > now, "expired")
 
 
-def certificate(der):
+def certificate(der, *, check_validity=True):
     text = run(
         "openssl",
         "x509",
@@ -60,7 +60,8 @@ def certificate(der):
         datetime.strptime(value.strip(), "%b %d %H:%M:%S %Y GMT")
         for value in re.findall(r"not(?:Before|After)=(.+)", text)
     ]
-    validity(*dates)
+    if check_validity:
+        validity(*dates)
     team = re.search(r"\bOU=([A-Z0-9]{10})\b", text)
     algorithm = re.search(r"Public Key Algorithm:\s*(\S+)", text)[1]
     require(algorithm in ("rsaEncryption", "id-ecPublicKey"), "unsupported_algorithm")
@@ -92,26 +93,22 @@ def validate_android(path, material, expected):
         and all(re.fullmatch(r"[^/\\\x00-\x1f]{1,128}", name) for name in aliases),
         "invalid_material",
     )
-    der = run("keytool", "-exportcert", *args, "-alias", selected, env=env, binary=True)
-    info = certificate(der)
-    info.pop("teamId")
-    public = run("openssl", "x509", "-inform", "DER", "-pubkey", "-noout", data=der)
+    entries = []
+    for name in aliases:
+        der = run("keytool", "-exportcert", *args, "-alias", name, env=env, binary=True)
+        info = certificate(der, check_validity=name == selected)
+        info.pop("teamId")
+        entries.append(dict(alias=name, signingCapable=name == selected, purpose="signing", **info))
+        if name == selected:
+            expires_at = info["expiresAt"]
+            public = run("openssl", "x509", "-inform", "DER", "-pubkey", "-noout", data=der)
     csr = run(
         "keytool", "-certreq", *args, "-alias", selected, "-keypass:env", "KEY_PASSWORD", env=env, binary=True
     )
     run("openssl", "req", "-verify", "-noout", data=csr)
     proof = run("openssl", "req", "-pubkey", "-noout", data=csr)
     require(proof == public, "private_key_mismatch")
-    entries = [
-        dict(
-            alias=name,
-            signingCapable=name == selected,
-            purpose="signing",
-            **(info if name == selected else {}),
-        )
-        for name in aliases
-    ]
-    return dict(aliases=entries, expiresAt=info["expiresAt"])
+    return dict(aliases=entries, expiresAt=expires_at)
 
 
 def apple_identity(path, material):

@@ -285,7 +285,12 @@ class ArtifactTests(Workspace):
             {},
         ]
         put.side_effect = ["first", HTTPError("", 403, "", {}, io.BytesIO()), "last"]
-        artifacts.multipart(client, io.BytesIO(b"a" * (size + 1)), dict(target="apk", byteSize=size + 1))
+        body = dict(target="apk", byteSize=size + 1, contentType="application/zip")
+        artifacts.multipart(client, io.BytesIO(b"a" * (size + 1)), body)
+        client.call.assert_any_call(
+            "artifact-uploads/multipart/part-urls",
+            dict(target="apk", uploadId="id", contentType="application/zip", partNumbers=[2]),
+        )
         self.assertEqual(
             client.call.call_args.args[1]["parts"],
             [dict(partNumber=1, etag="first"), dict(partNumber=2, etag="last")],
@@ -294,15 +299,17 @@ class ArtifactTests(Workspace):
     def test_multipart_abort_no_legacy_fallback(self):
         client = Mock()
         client.call.return_value = dict(uploadId="id", partSize=1)
+        body = dict(target="ipa", byteSize=1, contentType="application/zip")
         with self.assertRaises(ValueError):
-            artifacts.multipart(client, io.BytesIO(), dict(target="ipa", byteSize=1))
+            artifacts.multipart(client, io.BytesIO(), body)
         client.call.assert_called_with(
-            "artifact-uploads/multipart/abort", {"target": "ipa", "uploadId": "id"}
+            "artifact-uploads/multipart/abort",
+            dict(target="ipa", uploadId="id", contentType="application/zip"),
         )
         client.call.side_effect = HTTPError("", 404, "", {}, io.BytesIO())
         self.addCleanup(client.call.side_effect.close)
         with self.assertRaises(HTTPError):
-            artifacts.multipart(client, io.BytesIO(), dict(target="ipa", byteSize=1))
+            artifacts.multipart(client, io.BytesIO(), body)
         self.assertEqual(client.call.call_count, 3)
 
 
@@ -382,15 +389,14 @@ class SigningTests(Workspace):
         self.assertEqual(result["status"], "invalid")
         self.assertNotIn("hidden", core.canonical(result))
 
-    @unittest.skipUnless(shutil.which("keytool") and shutil.which("openssl"), "requires JDK and OpenSSL")
-    def test_real_android_key(self):
+    def generate_key(self, alias, days):
         store = self.root / "store.jks"
         env = dict(STORE_PASSWORD="fixture-only")
         core.run(
             "keytool",
             "-genkeypair",
             "-alias",
-            "test",
+            alias,
             "-keystore",
             store,
             "-storepass:env",
@@ -400,11 +406,34 @@ class SigningTests(Workspace):
             "-keyalg",
             "EC",
             "-validity",
-            "3",
+            str(days),
             env=env,
         )
-        result = material.validate_android(store, {"password": env["STORE_PASSWORD"]}, {})
+        return store, {"password": env["STORE_PASSWORD"]}
+
+    @unittest.skipUnless(shutil.which("keytool") and shutil.which("openssl"), "requires JDK and OpenSSL")
+    def test_real_android_key(self):
+        store, credentials = self.generate_key("test", 3)
+        result = material.validate_android(store, credentials, {})
         self.assertTrue(result["aliases"][0]["signingCapable"])
+
+    @unittest.skipUnless(shutil.which("keytool") and shutil.which("openssl"), "requires JDK and OpenSSL")
+    def test_android_multiple_aliases(self):
+        self.generate_key("active", 3)
+        store, credentials = self.generate_key("other", 7)
+        result = material.validate_android(store, credentials, {"alias": "active"})
+        entries = {item["alias"]: item for item in result["aliases"]}
+        self.assertEqual(set(entries), {"active", "other"})
+        for name, entry in entries.items():
+            self.assertEqual(entry["signingCapable"], name == "active")
+            self.assertEqual(entry["algorithm"], "EC")
+            self.assertEqual(entry["purpose"], "signing")
+            self.assertRegex(entry["certificateSha256"], r"^[0-9a-f]{64}$")
+            self.assertTrue(entry["notBefore"].endswith("Z"))
+            self.assertTrue(entry["expiresAt"].endswith("Z"))
+        self.assertNotEqual(entries["active"]["certificateSha256"], entries["other"]["certificateSha256"])
+        self.assertEqual(result["expiresAt"], entries["active"]["expiresAt"])
+        self.assertLess(result["expiresAt"], entries["other"]["expiresAt"])
 
     @patch("buildbox.hawk.request")
     def test_stage_binding(self, request):
