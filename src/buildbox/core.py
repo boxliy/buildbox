@@ -4,12 +4,17 @@ import math
 import os
 import re
 import subprocess
+from itertools import pairwise
 from pathlib import Path
+
+
+class ValidationError(ValueError):
+    pass
 
 
 def require(condition, message):
     if not condition:
-        raise ValueError(message)
+        raise ValidationError(message)
 
 
 def unique(pairs):
@@ -74,6 +79,17 @@ def checksum(path):
     return result.hexdigest()
 
 
+def diagnostic(text, secrets=()):
+    if "-----BEGIN" in text or "-----END" in text:
+        return "[redacted material]"
+    for value in secrets:
+        if value:
+            text = text.replace(value, "[redacted]")
+    text = re.sub(r"https?://\S+|[\w+/=-]{64,}", "[redacted]", text)
+    text = re.sub(r"(?i)\b(authorization|bearer|\w*(?:token|secret|password))\b.*", "[redacted]", text)
+    return " ".join(text.split())[-1500:]
+
+
 def run(*args, cwd=None, env=None, data=None, binary=False):
     excluded = {
         "HAWK_STAGE_TOKEN",
@@ -89,7 +105,16 @@ def run(*args, cwd=None, env=None, data=None, binary=False):
         args, cwd=cwd, env={**environment, **(env or {})}, capture_output=True, input=data, check=False
     )
     if result.returncode:
-        raise RuntimeError(f"{Path(args[0]).name} failed ({result.returncode})")
+        hidden = [
+            value
+            for key, value in os.environ.items()
+            if key in excluded or re.search("TOKEN|PASSWORD|SECRET|PRIVATE_KEY", key)
+        ]
+        hidden.extend((env or {}).values())
+        if args[0] == "security":
+            hidden.extend(value for flag, value in pairwise(args) if flag in ("-p", "-P", "-k"))
+        detail = diagnostic(result.stderr.decode(errors="replace"), map(str, hidden))
+        raise RuntimeError(f"{Path(args[0]).name} failed ({result.returncode}): {detail}".rstrip(": "))
     return result.stdout if binary else result.stdout.decode().strip()
 
 

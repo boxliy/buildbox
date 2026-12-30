@@ -4,7 +4,19 @@ import sys
 from urllib.error import HTTPError
 
 from . import artifacts, build, material, prepare, sign, spec
-from .core import output, read
+from .core import ValidationError, diagnostic, output, read
+
+
+def failure(error):
+    if isinstance(error, HTTPError):
+        return f"HTTP {error.code}"
+    if isinstance(error, (RuntimeError, ValidationError)):
+        return diagnostic(str(error))
+    if isinstance(error, OSError):
+        return f"{type(error).__name__}: {error.strerror}"
+    if isinstance(error, ValueError) and str(error) == "wrong_password":
+        return "wrong_password"
+    return type(error).__name__
 
 
 def main(argv=None):
@@ -35,9 +47,9 @@ def main(argv=None):
         else:
             return actions[args.command]() or 0
     except Exception as error:
-        detail = f"HTTP {error.code}" if isinstance(error, HTTPError) else type(error).__name__
-        if isinstance(error, RuntimeError):
-            detail = str(error)
+        detail = failure(error)
+        if error.__cause__:
+            detail += ": " + failure(error.__cause__)
         print(f"buildbox {args.command} failed: {detail}", file=sys.stderr)
         return 1
     return 0

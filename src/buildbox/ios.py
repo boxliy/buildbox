@@ -2,12 +2,14 @@ import hashlib
 import plistlib
 import re
 import secrets
+import shlex
 import shutil
 from contextlib import contextmanager
-from zipfile import ZIP_DEFLATED, ZipFile
+from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
+from .apple_archive import extract_app, swift_support, validate_links
 from .core import checksum, require, run
-from .material import apple_identity, certificate, decode, profile_data
+from .material import apple_identity, certificate, decode, profile_data, read_pkcs12
 from .spec import identifier
 
 USAGE = {
@@ -55,8 +57,27 @@ def configure(app, config):
                 DEVELOPMENT_TEAM=config["signing"]["teamId"],
                 CODE_SIGNING_ALLOWED="NO",
                 CODE_SIGNING_REQUIRED="NO",
+                CODE_SIGN_ENTITLEMENTS="",
             )
     path.write_bytes(plistlib.dumps(project))
+    podfile = app / "ios/Podfile"
+    if podfile.exists():
+        text = podfile.read_text()
+        hook = re.compile(r"(?m)^([ \t]*)post_install\s+do\s*\|\s*(\w+)\s*\|")
+        match = hook.search(text)
+        if not match:
+            require(not re.search(r"(?m)^\s*post_install\b", text), "unsupported Podfile hook")
+            text += "\npost_install do |installer|\nend\n"
+            match = hook.search(text)
+        indent, installer = match.groups()
+        patch = f"""
+{indent}  {installer}.pods_project.targets.each do |pod_target|
+{indent}    pod_target.build_configurations.each do |config|
+{indent}      config.build_settings['CODE_SIGNING_ALLOWED'] = 'NO'
+{indent}    end
+{indent}  end"""
+        if patch not in text:
+            podfile.write_text(text[: match.end()] + patch + text[match.end() :])
 
 
 def privacy(metadata, locale):
@@ -149,16 +170,25 @@ def project_privacy(product, metadata, info, verify=False):
             path.write_bytes(plistlib.dumps(content))
 
 
-def archive_app(app, dest):
+def archive_app(app, dest, support=()):
+    validate_links(app)
     with ZipFile(dest, "x", ZIP_DEFLATED) as archive:
         for path in sorted(app.rglob("*")):
-            require(not path.is_symlink(), "unsafe iOS link")
-            if path.is_file():
-                archive.write(path, "Payload/" + path.relative_to(app.parent).as_posix())
+            name = "Payload/" + path.relative_to(app.parent).as_posix()
+            if path.is_symlink():
+                entry = ZipInfo(name)
+                entry.create_system = 3
+                entry.external_attr = 0o120777 << 16
+                archive.writestr(entry, path.readlink().as_posix())
+            elif path.is_file() or not any(path.iterdir()):
+                archive.write(path, name)
+        for library in support:
+            archive.write(library, "SwiftSupport/iphoneos/" + library.name)
 
 
 def package(directory, dest, config):
     (app,) = directory.glob("*.app")
+    validate_links(app)
     metadata = dict(
         config["appProfile"],
         applicationIdentifier=identifier(config),
@@ -181,20 +211,38 @@ def package(directory, dest, config):
 def keychain(private, container, material, der):
     key = secrets.token_hex(32)
     chain = private / "build.keychain-db"
+    previous = shlex.split(run("security", "list-keychains", "-d", "user"))
     run("security", "create-keychain", "-p", key, chain)
     try:
+        run("security", "list-keychains", "-d", "user", "-s", chain, *previous)
+        run("security", "set-keychain-settings", "-lut", "600", chain)
         run("security", "unlock-keychain", "-p", key, chain)
-        run(
-            "security",
-            "import",
-            container,
-            "-k",
-            chain,
-            "-P",
-            material["password"],
-            "-T",
-            "/usr/bin/codesign",
-        )
+        options = ["-k", chain, "-P", material["password"], "-T", "/usr/bin/codesign"]
+        try:
+            run("security", "import", container, *options)
+        except RuntimeError:
+            env = {"P12_PASSWORD": material["password"]}
+            legacy = private / "legacy.p12"
+            certs = private / "certificates.pem"
+            read_pkcs12(container, material, "-nokeys", "-out", certs)
+            pem = read_pkcs12(container, material, "-nocerts", "-nodes")
+            run(
+                "openssl",
+                "pkcs12",
+                "-export",
+                "-legacy",
+                "-in",
+                certs,
+                "-inkey",
+                "/dev/stdin",
+                "-out",
+                legacy,
+                "-passout",
+                "env:P12_PASSWORD",
+                env=env,
+                data=pem,
+            )
+            run("security", "import", legacy, *options)
         run(
             "security", "set-key-partition-list", "-S", "apple-tool:,apple:,codesign:", "-s", "-k", key, chain
         )
@@ -208,7 +256,10 @@ def keychain(private, container, material, der):
             "--timestamp=none",
         ]
     finally:
-        run("security", "delete-keychain", chain)
+        try:
+            run("security", "list-keychains", "-d", "user", "-s", *previous)
+        finally:
+            run("security", "delete-keychain", chain)
 
 
 def entitlements(profile, metadata):
@@ -236,15 +287,7 @@ def entitlements(profile, metadata):
 
 
 def sign(path, dest, metadata, material, private):
-    tree = private / "extracted"
-    with ZipFile(path) as archive:
-        for item in archive.infolist():
-            require(item.filename.startswith("Payload/"), "unexpected IPA entry")
-            extracted = tree / item.filename
-            archive.extract(item, tree)
-            if item.external_attr >> 16 & 0o111:
-                extracted.chmod(0o755)
-    (app,) = (tree / "Payload").glob("*.app")
+    app = extract_app(path, private / "extracted")
     container = private / "identity.p12"
     container.write_bytes(decode(material["containerBase64"]))
     der = apple_identity(container, material)
@@ -255,7 +298,10 @@ def sign(path, dest, metadata, material, private):
     }
     profiles[metadata["applicationIdentifier"]] = material["provisioningProfileBase64"]
     proofs = []
-    nested = [item for item in app.rglob("*") if item.suffix in (".framework", ".dylib")]
+    nested = [
+        item for item in app.rglob("*") if not item.is_symlink() and item.suffix in (".framework", ".dylib")
+    ]
+    support = swift_support(app, private)
     with keychain(private, container, material, der) as command:
         for item in sorted(nested, key=lambda path: len(path.parts), reverse=True):
             run(*command, item)
@@ -292,5 +338,5 @@ def sign(path, dest, metadata, material, private):
             run("codesign", "--display", "--extract-certificates", prefix, product)
             require((private / f"cert-{index}-0").read_bytes() == der, "wrong code signer")
         run("codesign", "--verify", "--deep", "--strict", app)
-        archive_app(app, dest)
+        archive_app(app, dest, support)
     return dict(components=proofs)
