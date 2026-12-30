@@ -10,10 +10,10 @@ credential-free and resolves private `boxliy/nib` from the prepare-job mirror.
 The platform/GitHub operator owns these prerequisites:
 
 1. In an authorized private repository, install `.github/workflows/build.yml`
-   from this delivery without changing its immutable reusable/script pins. Keep
+   from this delivery without changing its `@main` calls or script pins. Keep
    the workflow filename and `run-name` contract. Do not copy product secrets to
    the public repository. The caller must exist on its default branch for
-   `workflow_dispatch` and the selected branch must resolve to the approved SHA.
+   `workflow_dispatch` and the selected branch must match the approved ref.
 2. Configure the private caller's existing `HAWK_BASE_URL`,
    `HAWK_OIDC_AUDIENCE`, and `AVIARY_SOURCE_APP_PRIVATE_KEY` secret references;
    variables `AVIARY_SOURCE_APP_ID` and `AVIARY_SOURCE_REPOSITORY` must identify
@@ -21,13 +21,13 @@ The platform/GitHub operator owns these prerequisites:
    The source application needs contents:read only on the frozen source and its
    authorized private submodules. Use the existing secret-management process.
    These values are not supplied or installed by this delivery.
-3. In Hawk configure `HAWK_BUILDBOX_REPOSITORY`, workflow, ref, numeric repository ID, approved **private caller**
-   commit SHA and the existing minimum Actions dispatch credential. Configure
-   `HAWK_BUILDBOX_OIDC_TRUST_JSON` with the private caller's numeric owner/repo IDs,
-   exact repository, `.github/workflows/build.yml`, branch ref and caller SHA;
-   set `workflowRepository` to `boxliy/buildbox`, and set each reusable workflow
-   SHA to the exact pin in the caller. Keep the existing audience and stage-secret
-   configuration. Never use a public caller's identity as a substitute.
+3. Keep the existing minimum Actions dispatch credential. Configure Hawk's
+   `server.build.oidc` with the private caller's numeric owner/repo IDs, exact
+   repository, `.github/workflows/build.yml` and approved branch ref. For the
+   `@main` build calls, use ref mode: set `stageRef` to `refs/heads/main` and
+   leave caller and stage SHA pins unset. SHA mode expects a literal `@<sha>`
+   workflow reference. Keep the audience and stage-secret configuration.
+   Never substitute a public caller.
 4. Apply the additive Hawk dispatch-proof migration through the normal migration
    pipeline and release matching platform/workflow code. Readiness requires
    authenticated GitHub metadata confirming the exact repository is private.
@@ -38,10 +38,8 @@ The platform/GitHub operator owns these prerequisites:
    Those business checks remain deferred. Offline/fake-service tests do not prove
    Actions signing, OSS delivery, installation or upgrade acceptance.
 
-The exact Hawk environment names and approved pin values are documented in
-Aviary's `openwiki/development/buildbox-private-executor.md`. Deploy both halves
-together. A caller/script/reusable change requires updating the corresponding
-approved SHA, not relaxing OIDC trust or switching to a mutable pin.
+Deploy both halves together. Build ref mode does not apply to signing-material
+validation, which has its own toolchain SHA check.
 
 ## Data flow and access boundaries
 
@@ -85,10 +83,10 @@ a failed attempt, never a second ambiguous dispatch.
 
 ## Python executor pin rotation
 
-The caller's reusable workflow references, checkout `ref`, `tools_sha` and
-`validator_sha` name the immutable commit containing the Python CLI and reusable
-workflow files. Update those references together after changing either one.
+Keep the build caller's checkout `ref` and `tools_sha` pinned to the reviewed
+Python CLI commit. Leave prepare, sign and finalize on `@main`. When rotating
+the validator, update the `validate-signing-material.yml` workflow SHA,
+`validator_sha` and Hawk's toolchain SHA together.
 Verify the pinned bytes against the reviewed source before approving the caller.
-The private caller commit is a separate identity. Record both SHA values in Hawk
-before dispatch. Ensure the bundle consumer accepts `sourceCommit` in schema v1
-or use `config.artifactPackaging: raw` until the consumer is ready.
+Ensure the bundle consumer accepts
+`sourceCommit` in schema v1 or use `config.artifactPackaging: raw` until ready.

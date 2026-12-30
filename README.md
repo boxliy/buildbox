@@ -6,11 +6,13 @@ A GitHub success alone never authorizes a download.
 
 ## Execution and trust
 
-The caller workflow pins prepare, sign and finalize reusable workflows to full
-commit SHAs. Each reusable workflow checks out its own trusted script SHA. Update
-Hawk's approved caller and reusable workflow SHA allowlists before dispatching a
-new revision. GitHub's repository and owner **numeric IDs**, workflow path, ref,
-approved SHA, dispatch event, run ID and first run attempt must all match.
+The build caller uses `@main` for prepare, sign and finalize. Configure Hawk's
+`server.build.oidc` in ref mode with `stageRef` set to `refs/heads/main` and
+caller and stage SHA pins unset. GitHub's repository and owner **numeric IDs**,
+workflow path, ref, dispatch event, run ID and first run attempt must match.
+Python tools remain pinned to a full commit SHA. Signing-material validation
+uses separate trust: its reusable workflow SHA and `validator_sha` must both
+match Hawk's toolchain SHA.
 Direct GitHub reruns cannot claim a fresh attempt; prepare a new attempt through Hawk instead.
 
 | Stage | Authority | Work |
@@ -36,7 +38,7 @@ Required operator configuration (do not add secret values to this repository):
   mint a read-only source token. Secret `BUILDBOX_SOURCE_TOKEN` is the fallback
   source credential, including the private `boxliy/nib` mirror.
 - Hawk dispatch credentials, numeric repository identity and approved workflow
-  SHA configuration; OIDC stage signing secret and fixed GitHub issuer/JWKS trust.
+  refs; OIDC stage signing secret and fixed GitHub issuer/JWKS trust.
 - App packaging inputs, an active fixed signing version and published storage
   binding in Hawk. Missing configuration fails closed.
 
@@ -44,7 +46,7 @@ Required operator configuration (do not add secret values to this repository):
 
 Buildbox is one Python 3.10+ package with no runtime Python dependencies.
 Install it with `python -m pip install .` and run `buildbox --help`, or run
-`python -m buildbox` from `src/` as the pinned workflows do. For local checks:
+`python -m buildbox` from `src/` as the workflows do. For local checks:
 
 ```sh
 PYTHONPATH=src python3 -m unittest discover -s tests
