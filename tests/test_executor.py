@@ -73,10 +73,10 @@ class SpecTests(Workspace):
     def test_reject_unsafe_config(self):
         for change in [
             dict(artifactPackaging="tar"),
-            dict(artifactPackaging={"mode": "raw"}),
-            dict(artifactPackagingMode="raw"),
-            dict(packagingMode="raw"),
-            dict(swanConfig={}),
+            {"artifactPackaging": {"mode": "raw"}},
+            {"artifactPackagingMode": "raw"},
+            {"packagingMode": "raw"},
+            {"swanConfig": {}},
             dict(sourceRef="../../bad"),
             dict(dartDefines={"token": "secret"}),
             dict(targets=["apk", "aab"]),

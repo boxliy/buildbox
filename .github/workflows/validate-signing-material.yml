@@ -1,8 +1,8 @@
 name: Validate signing material
 
 # Material validation only. This workflow does not compile or sign an app.
-# The private caller supplies validation_id, dispatch_proof, hawk_base_url,
-# and the full commit SHA that contains the Buildbox Python package. The job
+# The dispatch event supplies the proof. The caller passes the validation ID,
+# Hawk URL and full commit SHA containing the Buildbox Python package. The job
 # exchanges one validation token, reads one authorized envelope, and posts the
 # public result. A compile or sign token is not accepted.
 on:
@@ -46,7 +46,6 @@ jobs:
           [[ "$VALIDATION_ID" =~ ^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$ ]]
           [[ "$VALIDATOR_SHA" =~ ^[0-9a-f]{40}$ ]]
           [[ "$HAWK_BASE_URL" == https://* ]]
-          [[ "${{ github.event_name }}" != "pull_request" ]]
 
       - name: Checkout pinned validator
         uses: actions/checkout@v7

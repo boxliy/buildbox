@@ -30,7 +30,6 @@ jobs:
     env:
       BUILDBOX_RUN_ID: ${{ inputs.build_run_id }}
       HAWK_BASE_URL: ${{ secrets.HAWK_BASE_URL }}
-      BUILDBOX_GITHUB_RUN_ID: ${{ github.run_id }}
     steps:
       - name: Checkout buildbox
         uses: actions/checkout@v7
