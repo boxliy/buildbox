@@ -2,7 +2,8 @@ name: Validate material caller
 
 # Fixed private caller. The only inputs are a validation id, a dispatch proof,
 # and the Hawk base URL. Material and passwords are never workflow inputs.
-# The workflow follows main; validator_sha pins the Buildbox Python package.
+# The reusable workflow SHA and validator_sha name the commit that contains
+# the Buildbox Python package. They stay equal and move together.
 on:
   workflow_dispatch:
     inputs:
@@ -28,7 +29,7 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    uses: boxliy/buildbox/.github/workflows/validate-signing-material.yml@main
+    uses: boxliy/buildbox/.github/workflows/validate-signing-material.yml@e81a9f9de79e19efc5aa11fe0c2ccc9531dfa4be
     secrets:
       HAWK_OIDC_AUDIENCE: ${{ secrets.HAWK_OIDC_AUDIENCE }}
     with:
