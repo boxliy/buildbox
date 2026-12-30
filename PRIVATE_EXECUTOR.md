@@ -10,7 +10,7 @@ credential-free and resolves private `boxliy/nib` from the prepare-job mirror.
 The platform/GitHub operator owns these prerequisites:
 
 1. In an authorized private repository, install `.github/workflows/build.yml`
-   from this delivery without changing its immutable reusable/script pins. Keep
+   from this delivery without changing its `@main` calls or script pins. Keep
    the workflow filename and `run-name` contract. Do not copy product secrets to
    the public repository. The caller must exist on its default branch for
    `workflow_dispatch` and the selected branch must resolve to the approved SHA.
@@ -25,9 +25,10 @@ The platform/GitHub operator owns these prerequisites:
    commit SHA and the existing minimum Actions dispatch credential. Configure
    `HAWK_BUILDBOX_OIDC_TRUST_JSON` with the private caller's numeric owner/repo IDs,
    exact repository, `.github/workflows/build.yml`, branch ref and caller SHA;
-   set `workflowRepository` to `boxliy/buildbox`, and set each reusable workflow
-   SHA to the exact pin in the caller. Keep the existing audience and stage-secret
-   configuration. Never use a public caller's identity as a substitute.
+   set `workflowRepository` to `boxliy/buildbox`. In Runtime Config, match
+   `server.build.oidc` stageRef to `refs/heads/main`. Any stage SHA pins must
+   match the resolved workflow commit, not the Python tools pin. Keep the
+   audience and stage-secret configuration. Never substitute a public caller.
 4. Apply the additive Hawk dispatch-proof migration through the normal migration
    pipeline and release matching platform/workflow code. Readiness requires
    authenticated GitHub metadata confirming the exact repository is private.
@@ -85,10 +86,10 @@ a failed attempt, never a second ambiguous dispatch.
 
 ## Python executor pin rotation
 
-The caller's reusable workflow references, checkout `ref`, `tools_sha` and
-`validator_sha` name the immutable commit containing the Python CLI and reusable
-workflow files. Update those references together after changing either one.
+The callers' checkout `ref`, `tools_sha` and `validator_sha` name the immutable
+commit containing the Python CLI. Update those pins together when rotating the
+CLI. Leave reusable workflow calls on `@main`.
 Verify the pinned bytes against the reviewed source before approving the caller.
-The private caller commit is a separate identity. Record both SHA values in Hawk
-before dispatch. Ensure the bundle consumer accepts `sourceCommit` in schema v1
-or use `config.artifactPackaging: raw` until the consumer is ready.
+The private caller commit is a separate identity. Check any configured caller
+and stage SHA pins before dispatch. Ensure the bundle consumer accepts
+`sourceCommit` in schema v1 or use `config.artifactPackaging: raw` until ready.

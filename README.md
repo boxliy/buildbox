@@ -6,11 +6,11 @@ A GitHub success alone never authorizes a download.
 
 ## Execution and trust
 
-The caller workflow pins prepare, sign and finalize reusable workflows to full
-commit SHAs. Each reusable workflow checks out its own trusted script SHA. Update
-Hawk's approved caller and reusable workflow SHA allowlists before dispatching a
-new revision. GitHub's repository and owner **numeric IDs**, workflow path, ref,
-approved SHA, dispatch event, run ID and first run attempt must all match.
+The build and validation callers use reusable workflows from `@main` but check
+out Python tools at a full commit SHA. Hawk's `server.build.oidc` policy must
+allow the stage ref `refs/heads/main`. GitHub's repository and owner **numeric
+IDs**, workflow path, ref, any configured SHA pins, dispatch event, run ID and
+first run attempt must all match.
 Direct GitHub reruns cannot claim a fresh attempt; prepare a new attempt through Hawk instead.
 
 | Stage | Authority | Work |
