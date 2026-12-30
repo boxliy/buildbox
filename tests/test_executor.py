@@ -73,6 +73,10 @@ class SpecTests(Workspace):
     def test_reject_unsafe_config(self):
         for change in [
             dict(artifactPackaging="tar"),
+            dict(artifactPackaging={"mode": "raw"}),
+            dict(artifactPackagingMode="raw"),
+            dict(packagingMode="raw"),
+            dict(swanConfig={}),
             dict(sourceRef="../../bad"),
             dict(dartDefines={"token": "secret"}),
             dict(targets=["apk", "aab"]),
@@ -116,15 +120,37 @@ class SpecTests(Workspace):
         self.config.update(appConfiguration=app, artifactPackaging="raw")
         self.spec["specHash"] = spec.identity(self.config)
         spec.validate(self.spec, "401")
-        spec.export(self.spec, "a" * 40, self.root, self.root)
-        self.assertEqual(core.read(self.root / "app-configuration.json"), app)
-        self.assertEqual(core.read(self.root / "swan-config.json"), app)
-        self.assertNotIn("callbackUrl", core.read(self.root / "spec.json"))
+        spec.export(self.spec, "a" * 40, core.state(), self.root)
+        self.assertEqual(list(core.state().iterdir()), [core.state() / "spec.json"])
+        document = core.read(core.state() / "spec.json")
+        self.assertNotIn("callbackUrl", document)
+        self.assertEqual(document["config"]["appConfiguration"], app)
         self.assertNotIn("config", core.read(self.root / "sign.json"))
         self.assertEqual(core.read(self.root / "sign.json")["packagingMode"], "raw")
         app["shell"]["home"]["items"].append(dict(featureKey="HOME", tier="primary", sortOrder=0))
         with self.assertRaises(ValueError):
             spec.validate_app(self.config)
+
+    @patch("buildbox.build.shutil.copyfile")
+    @patch("buildbox.build.shutil.which", return_value="/bin/flutter")
+    @patch("buildbox.build.run", return_value='{"frameworkVersion":"3.47.4"}')
+    def test_flutter_defines_from_spec(self, run, which, copy):
+        config = dict(self.config, sourceRef="main")
+        expected = config["dartDefines"].copy()
+        build.flutter_build(config, "1" * 40, "3.47.4", self.root)
+        self.assertEqual(core.read(core.state() / "defines.json"), expected)
+        config["appConfiguration"] = {"configurationRevision": 2}
+        build.flutter_build(config, "1" * 40, "3.47.4", self.root)
+        expected["SWAN_CONFIG_JSON"] = core.canonical(config["appConfiguration"])
+        self.assertEqual(core.read(core.state() / "defines.json"), expected)
+
+    @patch("buildbox.prepare.run", return_value="1" * 40)
+    def test_local_is_a_remote_ref(self, run):
+        prepare.checkout("boxliy/aviary", "local")
+        self.assertIn(
+            ("git", "fetch", "--depth=1", "--no-tags", "https://github.com/boxliy/aviary.git", "local"),
+            [call.args for call in run.call_args_list],
+        )
 
     def test_requested_chunk(self):
         for ids in ("402,401", "401,401", "401,wrong", "401," + ",".join(map(str, range(20)))):
@@ -314,6 +340,17 @@ class ArtifactTests(Workspace):
 
 
 class SigningTests(Workspace):
+    def test_apk_marker_only_applies_to_apks(self):
+        for target in ("aab", "ipa", "apk"):
+            path = self.root / f"input.{target}"
+            with ZipFile(path, "w") as archive:
+                archive.writestr("asset", b"APK Sig Block 42")
+            if target == "apk":
+                with self.assertRaisesRegex(ValueError, "already signed APK"):
+                    sign.check_unsigned(path)
+            else:
+                sign.check_unsigned(path)
+
     def test_unsigned_gate(self):
         path = self.root / "input.apk"
         for name in ("../bad", "META-INF/OLD.RSA", "Payload/Test.app/embedded.mobileprovision", "link"):

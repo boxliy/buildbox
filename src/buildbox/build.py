@@ -124,9 +124,8 @@ def flutter_build(config, commit, version, dest):
     )
     run(flutter, "pub", "get", "--enforce-lockfile", cwd=workspace)
     defines = dict(config["dartDefines"])
-    swan = read(state() / "swan-config.json")
-    if swan:
-        defines["SWAN_CONFIG_JSON"] = canonical(swan)
+    if "appConfiguration" in config:
+        defines["SWAN_CONFIG_JSON"] = canonical(config["appConfiguration"])
     path = state() / "defines.json"
     write(path, defines)
     args = [

@@ -48,6 +48,8 @@ def check_unsigned(path):
                 require(parts[0] == "Payload" and parts[1].endswith(".app"), "unexpected IPA link")
                 link_target(Path(*parts[2:]), Path(archive.read(item).decode()))
         require(archive.testzip() is None, "invalid archive checksum")
+    if path.suffix != ".apk":
+        return
     with path.open("rb") as stream:
         previous = b""
         for block in iter(lambda: stream.read(1024**2), b""):
