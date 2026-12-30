@@ -6,6 +6,7 @@ from xml.etree import ElementTree as xml
 from zipfile import ZipFile
 
 from . import ios
+from .apple_archive import link_target
 from .artifacts import describe
 from .core import checksum, read, require, run, run_id, state, write
 from .hawk import Hawk
@@ -30,11 +31,22 @@ def check_unsigned(path):
                 and not {"", ".", "..", "_CodeSignature", "embedded.mobileprovision"}.intersection(parts)
                 and "\\" not in name
                 and not item.flag_bits & 1
-                and (item.external_attr >> 16) & 0xF000 in (0, 0x8000, 0x4000)
+                and (
+                    (item.external_attr >> 16) & 0xF000 in (0, 0x8000, 0x4000)
+                    or (
+                        path.suffix == ".ipa"
+                        and (item.external_attr >> 16) & 0xF000 == 0xA000
+                        and 0 < item.file_size <= 4096
+                        and not item.is_dir()
+                    )
+                )
                 and not re.match(r"META-INF/.*\.(SF|RSA|DSA|EC)$", name.upper()),
                 "unsafe or signed archive",
             )
             names.add(name.casefold())
+            if (item.external_attr >> 16) & 0xF000 == 0xA000:
+                require(parts[0] == "Payload" and parts[1].endswith(".app"), "unexpected IPA link")
+                link_target(Path(*parts[2:]), Path(archive.read(item).decode()))
         require(archive.testzip() is None, "invalid archive checksum")
     with path.open("rb") as stream:
         previous = b""

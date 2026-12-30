@@ -111,12 +111,19 @@ def validate_android(path, material, expected):
     return dict(aliases=entries, expiresAt=expires_at)
 
 
-def apple_identity(path, material):
+def read_pkcs12(path, material, *options):
     env = dict(P12_PASSWORD=password(material["password"]))
     args = ["openssl", "pkcs12", "-in", path, "-passin", "env:P12_PASSWORD"]
     try:
-        pem = run(*args, "-clcerts", "-nokeys", env=env, binary=True)
-        key = run(*args, "-nocerts", "-nodes", env=env, binary=True)
+        return run(*args, *options, env=env, binary=True)
+    except RuntimeError:
+        return run(*args, "-legacy", *options, env=env, binary=True)
+
+
+def apple_identity(path, material):
+    try:
+        pem = read_pkcs12(path, material, "-clcerts", "-nokeys")
+        key = read_pkcs12(path, material, "-nocerts", "-nodes")
     except RuntimeError as error:
         raise ValueError("wrong_password") from error
     der = run("openssl", "x509", "-outform", "DER", data=pem, binary=True)
