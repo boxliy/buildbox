@@ -1,7 +1,8 @@
 # Aviary buildbox
 
-Buildbox executes immutable native Build Spec v2 attempts dispatched by Hawk. The only
-business input is `build_run_id`, accompanied by Hawk's one-time `dispatch_proof`.
+Buildbox executes frozen build specs dispatched by Hawk. Each dispatch includes
+`build_run_id` and a one-time `dispatch_proof`. For a chunk, `build_run_ids`
+lists up to 20 unique run IDs, starting with `build_run_id`.
 A GitHub success alone never authorizes a download.
 
 ## Execution and trust
@@ -25,10 +26,10 @@ Direct GitHub reruns cannot claim a fresh attempt; prepare a new attempt through
 Runners and workspaces are separate; compile caches are not shared with signing.
 Source checkout uses `persist-credentials: false`. No application-provided script
 runs in the signing job. Credentials, keystores, profiles and presigned URLs are
-never job artifacts. `workflow_dispatch` runs on this public repository. Prepare
+never job artifacts. Use a private caller for private source and outputs. Prepare
 reads source with `BUILDBOX_SOURCE_TOKEN` or a short-lived GitHub App token and
-mirrors private `boxliy/nib` inside the checkout `.git` directory so compile can
-resolve it without credentials.
+mirrors detected `boxliy` Git dependencies inside the checkout `.git` directory
+so compile can resolve them without credentials.
 
 Required operator configuration (do not add secret values to this repository):
 
@@ -36,7 +37,7 @@ Required operator configuration (do not add secret values to this repository):
 - Optional variable `AVIARY_SOURCE_REPOSITORY` (defaults to `boxliy/aviary`).
   Optional variable `AVIARY_SOURCE_APP_ID` and secret `AVIARY_SOURCE_APP_PRIVATE_KEY`
   mint a read-only source token. Secret `BUILDBOX_SOURCE_TOKEN` is the fallback
-  source credential, including the private `boxliy/nib` mirror.
+  source credential and, when set, supplies access to dependency mirrors.
 - Hawk dispatch credentials, numeric repository identity and approved workflow
   refs; OIDC stage signing secret and fixed GitHub issuer/JWKS trust.
 - App packaging inputs, an active fixed signing version and published storage
@@ -62,8 +63,8 @@ or dependency resolution is needed for Buildbox itself.
 shared checkout failure can still be reported for each run. Prepare checks the
 Hawk spec hash (canonical config excluding `artifactPrefix`), source scope,
 platform, target set, catalog and frozen inputs. The resolved Git commit and
-`appConfiguration` travel to compile in `spec.json`; the latter is also exported
-as `app-configuration.json` and used for `SWAN_CONFIG_JSON`. Only the minimal
+configuration travel to compile in `spec.json`. Flutter builds read `dartDefines`
+and, when present, `appConfiguration` for `SWAN_CONFIG_JSON` from that verified spec. Only the minimal
 identity and packaging context travels to signing and finalize in `sign.json`.
 
 `build android` and `build ios` run the source-owned Swan assembly tools only on

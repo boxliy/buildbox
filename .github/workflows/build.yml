@@ -2,7 +2,7 @@ name: Build Aviary App
 run-name: Aviary build ${{ inputs.build_run_id }}
 
 # GitHub also delivers a push event when this file changes. Without a push
-# trigger that event becomes a failed run with zero jobs. The prepare guard
+# trigger that event becomes a failed run with zero jobs. The chunk guard
 # skips that push, so no product build starts.
 on:
   workflow_dispatch:
@@ -43,7 +43,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: boxliy/buildbox
-          ref: d3f24b9f6a06ad8f80f4644a3b85f17231fd31fe
+          ref: 386433164815f6a62d617127000ed130b8dace83
           persist-credentials: false
 
       - name: Set up Python
@@ -69,7 +69,7 @@ jobs:
     with:
       build_run_id: ${{ inputs.build_run_id }}
       build_run_ids: ${{ inputs.build_run_ids }}
-      tools_sha: d3f24b9f6a06ad8f80f4644a3b85f17231fd31fe
+      tools_sha: 386433164815f6a62d617127000ed130b8dace83
     secrets:
       HAWK_BASE_URL: ${{ secrets.HAWK_BASE_URL }}
       HAWK_OIDC_AUDIENCE: ${{ secrets.HAWK_OIDC_AUDIENCE }}
@@ -88,7 +88,6 @@ jobs:
         item: ${{ fromJson(needs.prepare.outputs.android_matrix || '[]') }}
     env:
       BUILDBOX_RUN_ID: ${{ matrix.item.build_run_id }}
-      BUILDBOX_GITHUB_RUN_ID: ${{ github.run_id }}
     permissions:
       contents: read
     steps:
@@ -96,7 +95,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: boxliy/buildbox
-          ref: d3f24b9f6a06ad8f80f4644a3b85f17231fd31fe
+          ref: 386433164815f6a62d617127000ed130b8dace83
           persist-credentials: false
 
       - name: Set up Python
@@ -151,7 +150,6 @@ jobs:
             ~/.cargo/git
           key: nsh-android-${{ runner.os }}-${{ matrix.item.toolchain_version }}-${{ hashFiles('aviary-source/waterfowl/Cargo.lock') }}
 
-
       - name: Compile unsigned artifacts
         working-directory: src
         run: python -m buildbox build android
@@ -178,7 +176,6 @@ jobs:
         item: ${{ fromJson(needs.prepare.outputs.ios_matrix || '[]') }}
     env:
       BUILDBOX_RUN_ID: ${{ matrix.item.build_run_id }}
-      BUILDBOX_GITHUB_RUN_ID: ${{ github.run_id }}
     permissions:
       contents: read
     steps:
@@ -186,7 +183,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: boxliy/buildbox
-          ref: d3f24b9f6a06ad8f80f4644a3b85f17231fd31fe
+          ref: 386433164815f6a62d617127000ed130b8dace83
           persist-credentials: false
 
       - name: Set up Python
@@ -223,7 +220,7 @@ jobs:
           path: |
             ~/.pub-cache
             ~/Library/Caches/CocoaPods
-          key: ios-${{ runner.os }}-${{ matrix.item.toolchain_version }}-${{ matrix.item.runtime }}-${{ hashFiles('aviary-source/waterfowl/pubspec.lock') }}
+          key: ios-${{ runner.os }}-${{ matrix.item.toolchain_version }}-${{ hashFiles('aviary-source/waterfowl/pubspec.lock') }}
 
       - name: Cache NSH offline cargo inputs
         if: ${{ matrix.item.runtime == 'nsh' }}
@@ -233,7 +230,6 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
           key: nsh-ios-${{ runner.os }}-${{ matrix.item.toolchain_version }}-${{ hashFiles('aviary-source/waterfowl/Cargo.lock') }}
-
 
       - name: Compile unsigned artifacts
         working-directory: src
@@ -264,7 +260,7 @@ jobs:
     with:
       build_run_id: ${{ matrix.item.build_run_id }}
       platform: android
-      tools_sha: d3f24b9f6a06ad8f80f4644a3b85f17231fd31fe
+      tools_sha: 386433164815f6a62d617127000ed130b8dace83
     secrets:
       HAWK_BASE_URL: ${{ secrets.HAWK_BASE_URL }}
       HAWK_OIDC_AUDIENCE: ${{ secrets.HAWK_OIDC_AUDIENCE }}
@@ -284,7 +280,7 @@ jobs:
     with:
       build_run_id: ${{ matrix.item.build_run_id }}
       platform: ios
-      tools_sha: d3f24b9f6a06ad8f80f4644a3b85f17231fd31fe
+      tools_sha: 386433164815f6a62d617127000ed130b8dace83
     secrets:
       HAWK_BASE_URL: ${{ secrets.HAWK_BASE_URL }}
       HAWK_OIDC_AUDIENCE: ${{ secrets.HAWK_OIDC_AUDIENCE }}
@@ -303,7 +299,7 @@ jobs:
     uses: boxliy/buildbox/.github/workflows/finalize.yml@main
     with:
       build_run_id: ${{ matrix.item.build_run_id }}
-      tools_sha: d3f24b9f6a06ad8f80f4644a3b85f17231fd31fe
+      tools_sha: 386433164815f6a62d617127000ed130b8dace83
       prepare_result: ${{ needs.prepare.result }}
       compile_result: ${{ needs.compile.result == 'cancelled' && 'cancelled' || 'success' }}
       sign_result: ${{ needs.sign.result == 'cancelled' && 'cancelled' || 'success' }}
@@ -325,11 +321,10 @@ jobs:
     uses: boxliy/buildbox/.github/workflows/finalize.yml@main
     with:
       build_run_id: ${{ matrix.item.build_run_id }}
-      tools_sha: d3f24b9f6a06ad8f80f4644a3b85f17231fd31fe
+      tools_sha: 386433164815f6a62d617127000ed130b8dace83
       prepare_result: failure
       compile_result: skipped
       sign_result: skipped
-      failure_reason: prepare failed before compile
     secrets:
       HAWK_BASE_URL: ${{ secrets.HAWK_BASE_URL }}
       HAWK_OIDC_AUDIENCE: ${{ secrets.HAWK_OIDC_AUDIENCE }}
@@ -348,7 +343,7 @@ jobs:
     uses: boxliy/buildbox/.github/workflows/finalize.yml@main
     with:
       build_run_id: ${{ matrix.item.build_run_id }}
-      tools_sha: d3f24b9f6a06ad8f80f4644a3b85f17231fd31fe
+      tools_sha: 386433164815f6a62d617127000ed130b8dace83
       prepare_result: ${{ needs.prepare.result }}
       compile_result: ${{ needs.compile-ios.result == 'cancelled' && 'cancelled' || 'success' }}
       sign_result: ${{ needs.sign-ios.result == 'cancelled' && 'cancelled' || 'success' }}
@@ -370,11 +365,10 @@ jobs:
     uses: boxliy/buildbox/.github/workflows/finalize.yml@main
     with:
       build_run_id: ${{ matrix.item.build_run_id }}
-      tools_sha: d3f24b9f6a06ad8f80f4644a3b85f17231fd31fe
+      tools_sha: 386433164815f6a62d617127000ed130b8dace83
       prepare_result: ${{ needs.prepare.result }}
       compile_result: skipped
       sign_result: skipped
-      failure_reason: ${{ needs.prepare.outputs.failure_reason }}
     secrets:
       HAWK_BASE_URL: ${{ secrets.HAWK_BASE_URL }}
       HAWK_OIDC_AUDIENCE: ${{ secrets.HAWK_OIDC_AUDIENCE }}

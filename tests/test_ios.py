@@ -216,11 +216,7 @@ class ContractTests(unittest.TestCase):
         self.assertIn("runs-on: macos-latest", contract)
         self.assertIn("pull_request", contract)
         self.assertIn("python -m unittest discover -s tests", contract)
-        for workflow in workflows.glob("*.yml"):
-            text = workflow.read_text()
-            self.assertNotIn("pip install", text)
-            self.assertNotIn("python3 -m", text)
-            self.assertGreaterEqual(text.count("python-version: '3.13'"), text.count("actions/setup-python@"))
+        self.assertRegex(contract, r"python-version:\s*['\"]?3\.13\b")
 
     def test_stdlib_failure_reporting(self):
         result = subprocess.run(

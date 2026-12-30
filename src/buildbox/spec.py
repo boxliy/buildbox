@@ -42,15 +42,9 @@ def reject_secrets(value):
 
 
 def packaging(config):
-    modes = []
-    for key in ("artifactPackaging", "artifactPackagingMode", "packagingMode"):
-        if key in config:
-            value = config[key]
-            modes.append(value["mode"] if isinstance(value, dict) else value)
-    require(
-        all(mode in ("bundle", "raw") for mode in modes) and len(set(modes)) <= 1, "invalid packaging mode"
-    )
-    return modes[0] if modes else "bundle"
+    mode = config.get("artifactPackaging", "bundle")
+    require(mode in ("bundle", "raw"), "invalid packaging mode")
+    return mode
 
 
 def identifier(config):
@@ -189,10 +183,7 @@ def validate(spec, expected):
             "assembly",
             "appConfiguration",
             "revisionManifest",
-            "swanConfig",
             "artifactPackaging",
-            "artifactPackagingMode",
-            "packagingMode",
         },
         "unknown config field",
     )
@@ -339,9 +330,6 @@ def export(spec, commit, compile_dir, sign_dir):
             dartDefines=config["dartDefines"],
         ),
     )
-    write(compile_dir / "app-configuration.json", config.get("appConfiguration", {}))
-    write(compile_dir / "dart-defines.json", config["dartDefines"])
-    write(compile_dir / "swan-config.json", config.get("appConfiguration", config.get("swanConfig", {})))
     frozen = config["frozenInputs"]
     write(
         sign_dir / "sign.json",

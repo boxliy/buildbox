@@ -54,27 +54,20 @@ def dependencies(root):
 
 def checkout(slug, ref):
     root = source()
-    if ref != "local":
-        token = os.getenv("SOURCE_REPO_TOKEN") or os.getenv("BUILDBOX_SOURCE_TOKEN")
-        auth = git_auth(token)
-        url = f"https://github.com/{slug}.git"
-        if ref == "latest":
-            tags = run("git", "ls-remote", "--tags", "--refs", "--sort=-version:refname", url, env=auth)
-            ref = tags.splitlines()[0].split()[1] if tags else "main"
-        run("git", "init", "-q", root)
-        run("git", "fetch", "--depth=1", "--no-tags", url, ref, cwd=root, env=auth)
-        run("git", "checkout", "--detach", "FETCH_HEAD", cwd=root)
-        if token:
-            for name in dependencies(root):
-                dest = root / ".git/buildbox-mirrors/boxliy" / f"{name}.git"
-                run(
-                    "git",
-                    "clone",
-                    "--bare",
-                    f"https://github.com/boxliy/{name}.git",
-                    dest,
-                    env=git_auth(os.getenv("BUILDBOX_SOURCE_TOKEN") or token),
-                )
+    token = os.getenv("SOURCE_REPO_TOKEN") or os.getenv("BUILDBOX_SOURCE_TOKEN")
+    auth = git_auth(token)
+    url = f"https://github.com/{slug}.git"
+    if ref == "latest":
+        tags = run("git", "ls-remote", "--tags", "--refs", "--sort=-version:refname", url, env=auth)
+        ref = tags.splitlines()[0].split()[1] if tags else "main"
+    run("git", "init", "-q", root)
+    run("git", "fetch", "--depth=1", "--no-tags", url, ref, cwd=root, env=auth)
+    run("git", "checkout", "--detach", "FETCH_HEAD", cwd=root)
+    if token:
+        mirror_auth = git_auth(os.getenv("BUILDBOX_SOURCE_TOKEN") or token)
+        for name in dependencies(root):
+            dest = root / ".git/buildbox-mirrors/boxliy" / f"{name}.git"
+            run("git", "clone", "--bare", f"https://github.com/boxliy/{name}.git", dest, env=mirror_auth)
     commit = run("git", "rev-parse", "HEAD", cwd=root)
     require(
         re.fullmatch(SHA, commit) and (not re.fullmatch(SHA, ref.lower()) or commit == ref.lower()),
@@ -99,7 +92,7 @@ def prepare():
     runs = requested()
     matrices = {"android": [], "ios": [], "failed": []}
     allowed = os.environ["ALLOWED_SOURCE"]
-    primary = {}
+    primary = run_id()
     for item in runs:
         current = item["build_run_id"]
         try:
@@ -111,24 +104,20 @@ def prepare():
             )
             require(slug == allowed, "unexpected source repository")
             ref = config.get("sourceRef") or config["frozenInputs"].get("sourceRef") or config["commitSha"]
-            if current == run_id():
+            if current == primary:
                 shared_ref = ref
                 commit = checkout(slug, ref)
                 run("tar", "-cf", temp() / "source.tar", "-C", source().parent, source().name)
-                primary = dict(platform=config["platform"], checkout_repository=slug, commit_sha=commit)
             require(ref == shared_ref, "chunk source mismatch")
             pinned = config.get("commitSha") or ""
             require(not re.fullmatch(SHA, pinned) or pinned == commit, "unexpected resolved commit")
             runtime = toolchain(config)
-            if current == run_id():
-                primary["flutter_version"] = runtime["toolchain_version"]
             export(spec, commit, temp() / "compile-input" / current, temp() / "sign-input" / current)
             client.call("prepare-complete", {})
             matrices[config["platform"]].append({**item, **runtime})
         except Exception:
-            if current == run_id():
+            if current == primary:
                 raise
             matrices["failed"].append(item)
-    output(**primary, requested_matrix=runs)
     for name, items in matrices.items():
         output(**{f"has_{name}": bool(items), f"{name}_matrix": items})

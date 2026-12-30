@@ -20,4 +20,4 @@ jobs:
           distribution: temurin
           java-version: '17'
       - run: python -m unittest discover -s tests
-      - run: python -m buildbox spec-identity tests/fixtures/build-spec-apk.json
+      - run: python -S -m buildbox spec-identity tests/fixtures/build-spec-apk.json

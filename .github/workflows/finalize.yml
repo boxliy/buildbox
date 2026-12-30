@@ -53,14 +53,15 @@ jobs:
           python-version: '3.13'
 
       - name: Restore sign inputs
-        if: ${{ success() && inputs.prepare_result == 'success' && inputs.compile_result == 'success' && inputs.sign_result != 'cancelled' }}
+        id: restore
+        if: ${{ inputs.prepare_result == 'success' && inputs.compile_result == 'success' && inputs.sign_result == 'success' }}
         uses: actions/download-artifact@v8
         with:
           name: sign-input-${{ github.run_id }}
           path: ${{ runner.temp }}/buildbox
 
       - name: Restore signed outputs
-        if: ${{ success() && inputs.sign_result == 'success' }}
+        if: steps.restore.outcome == 'success'
         uses: actions/download-artifact@v8
         with:
           name: signed-output-${{ github.run_id }}-${{ inputs.build_run_id }}
